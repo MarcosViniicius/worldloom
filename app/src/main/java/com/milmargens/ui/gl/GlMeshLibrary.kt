@@ -55,7 +55,7 @@ internal class GlMeshLibrary {
     private val meshes = HashMap<MeshKind, GpuMesh>()
 
     fun buildAll() {
-        release()
+        meshes.clear()
         MeshKind.entries.forEach { kind ->
             val b = MeshBuilder()
             populateMesh(kind, b)

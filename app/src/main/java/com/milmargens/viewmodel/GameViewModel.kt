@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.milmargens.audio.SoundScape
 import com.milmargens.sim.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -12,6 +13,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 enum class AppScreen {
@@ -112,8 +114,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     private fun startVisualAnimationLoop() {
         viewModelScope.launch {
             var animFrame = 0
+            var cachedRoadWorldId = ""
+            var cachedRoadStructCount = -1
+            var cachedRoadSet: HashSet<Int> = HashSet()
+
             while (isActive) {
-                delay(40L)
+                // ~7 Hz UI state update drastically reduces Jetpack Compose recompositions while keeping movement smooth!
+                delay(140L)
                 animFrame++
                 val state = _uiState.value
                 if (state.screen != AppScreen.GAME_WORLD) continue
@@ -128,27 +135,30 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 val speed = state.world.speedMultiplier.coerceIn(1, 4)
-                val baseStep = 0.032f * speed
+                val baseStep = 0.11f * speed
+
+                if (state.world.worldId != cachedRoadWorldId || state.world.structures.size != cachedRoadStructCount) {
+                    cachedRoadWorldId = state.world.worldId
+                    cachedRoadStructCount = state.world.structures.size
+                    cachedRoadSet = state.world.structures
+                        .asSequence()
+                        .filter { it.type == StructureType.ROAD || it.type == StructureType.BRIDGE || it.type == StructureType.MONUMENT_BRIDGE }
+                        .map { it.y * WORLD_SIZE + it.x }
+                        .toHashSet()
+                }
 
                 var anyMoved = false
-                val roadSet = state.world.structures
-                    .asSequence()
-                    .filter { it.type == StructureType.ROAD || it.type == StructureType.BRIDGE || it.type == StructureType.MONUMENT_BRIDGE }
-                    .map { it.y * WORLD_SIZE + it.x }
-                    .toHashSet()
-
                 val walkedResidents = state.world.residents.map { r ->
                     if (!r.isAlive) r else {
                         val dx = r.targetX - r.worldX
                         val dy = r.targetY - r.worldY
                         val distSq = dx * dx + dy * dy
                         if (distSq <= 0.0025f) {
-                            // Subtle organic local stroll around workplace/plaza while awake so citizens feel truly alive!
-                            if (r.activityCode != "sleep" && (animFrame + r.id * 17) % 85 == 0) {
+                            if (r.activityCode != "sleep" && (animFrame + r.id * 7) % 24 == 0) {
                                 anyMoved = true
-                                val angle = ((animFrame * 0.31f + r.id * 1.9f) % 6.283f)
-                                val nx = (r.targetX + kotlin.math.cos(angle) * 0.9f).coerceIn(2f, WORLD_SIZE - 3f)
-                                val ny = (r.targetY + kotlin.math.sin(angle) * 0.9f).coerceIn(2f, WORLD_SIZE - 3f)
+                                val angle = ((animFrame * 0.65f + r.id * 1.9f) % 6.283f)
+                                val nx = (r.targetX + kotlin.math.cos(angle) * 0.95f).coerceIn(2f, WORLD_SIZE - 3f)
+                                val ny = (r.targetY + kotlin.math.sin(angle) * 0.95f).coerceIn(2f, WORLD_SIZE - 3f)
                                 if (state.world.elevation[ny.toInt() * WORLD_SIZE + nx.toInt()] >= 2) {
                                     r.copy(targetX = nx, targetY = ny)
                                 } else r
@@ -158,7 +168,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                             val dist = kotlin.math.sqrt(distSq)
                             val gx = r.worldX.toInt().coerceIn(0, WORLD_SIZE - 1)
                             val gy = r.worldY.toInt().coerceIn(0, WORLD_SIZE - 1)
-                            val onRoad = roadSet.contains(gy * WORLD_SIZE + gx)
+                            val onRoad = cachedRoadSet.contains(gy * WORLD_SIZE + gx)
                             val step = baseStep * (if (onRoad) 1.50f else 1.0f)
                             if (dist <= step) {
                                 r.copy(worldX = r.targetX, worldY = r.targetY)
@@ -172,15 +182,15 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
-                val nextBoats = stepBoats(state.world, state.boats, 0.20f * speed)
+                val nextBoats = stepBoats(state.world, state.boats, 0.65f * speed)
                 val baseWorld = if (anyMoved) state.world.copy(residents = walkedResidents) else state.world
-                val steppedWorld = SocietyAndRivalsEngine.stepSquadsAndConvoysRealtime(baseWorld, 0.04f, speed)
+                val steppedWorld = SocietyAndRivalsEngine.stepSquadsAndConvoysRealtime(baseWorld, 0.14f, speed)
                 val followTarget = state.followingResidentId?.let { id ->
                     steppedWorld.residents.find { it.id == id && it.isAlive }
                 }
 
-                // Update adaptive audio environment every ~0.32s
-                if (animFrame % 8 == 0) {
+                // Update adaptive audio environment every ~0.56s
+                if (animFrame % 4 == 0) {
                     val dusk = when (state.prefs.lightMode) {
                         LightMode.MORNING_SUN -> 0f
                         LightMode.LANTERN_DUSK -> 0.85f
@@ -230,11 +240,14 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 val latest = _uiState.value
                 val now = System.currentTimeMillis()
                 if (latest.screen == AppScreen.GAME_WORLD && !latest.world.paused) {
-                    val result = WorldSimulation.advanceTurn(latest.world, now)
+                    val result = withContext(Dispatchers.Default) {
+                        WorldSimulation.advanceTurn(latest.world, now)
+                    }
                     applySimulationResult(result, now)
                     tickCounter++
                     if (tickCounter % 8 == 0) {
-                        storage.saveWorld(_uiState.value.world)
+                        val toSave = _uiState.value.world
+                        withContext(Dispatchers.IO) { storage.saveWorld(toSave) }
                     }
                 }
             }

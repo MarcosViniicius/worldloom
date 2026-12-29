@@ -60,8 +60,11 @@ fun DioramaGlView(
 ) {
     val camera = remember { GlCameraController() }
     val stateRef = remember { AtomicReference<RenderSceneState?>(null) }
-    val renderer = remember { MilMargensGlRenderer(camera, stateRef) }
+    val renderer = remember { MilMargensGlRenderer(stateRef) }
     var hoverTile by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    val arcDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f) }
+    val orderDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f) }
+    val arcPath = remember { Path() }
 
     // Push latest immutable scene snapshot to the GL thread with zero locking!
     stateRef.set(
@@ -247,7 +250,6 @@ fun DioramaGlView(
             val pH = sampleTerrainHeight(world, world.plazaX.toFloat(), world.plazaY.toFloat())
             val homePos = camera.projectToScreen(world.plazaX.toFloat(), pH + 1.8f, world.plazaY.toFloat())
             if (homePos != null) {
-                val dash = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
                 world.neighbors.forEach { nb ->
                     val col = when {
                         nb.hasDispute -> Color(0xFFEF4444)
@@ -258,12 +260,12 @@ fun DioramaGlView(
                     }
                     val nH = sampleTerrainHeight(world, nb.x.toFloat(), nb.y.toFloat())
                     val destPos = camera.projectToScreen(nb.x.toFloat(), nH + 1.8f, nb.y.toFloat()) ?: return@forEach
-                    val mid = Offset((homePos.first + destPos.first) * 0.5f, min(homePos.second, destPos.second) - 36f)
-                    val arc = Path().apply {
-                        moveTo(homePos.first, homePos.second)
-                        quadraticTo(mid.x, mid.y, destPos.first, destPos.second)
-                    }
-                    drawPath(arc, col.copy(alpha = 0.78f), style = Stroke(width = 3.2f, pathEffect = dash))
+                    val midX = (homePos.first + destPos.first) * 0.5f
+                    val midY = min(homePos.second, destPos.second) - 36f
+                    arcPath.reset()
+                    arcPath.moveTo(homePos.first, homePos.second)
+                    arcPath.quadraticTo(midX, midY, destPos.first, destPos.second)
+                    drawPath(arcPath, col.copy(alpha = 0.78f), style = Stroke(width = 3.2f, pathEffect = arcDashEffect))
                 }
             }
 
@@ -326,7 +328,7 @@ fun DioramaGlView(
                                 start = Offset(startP.first, startP.second),
                                 end = Offset(endP.first, endP.second),
                                 strokeWidth = 3.5f,
-                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+                                pathEffect = orderDashEffect
                             )
                             drawCircle(Color(0xFF2DD4BF), radius = 10f, center = Offset(endP.first, endP.second), style = Stroke(3f))
                         }

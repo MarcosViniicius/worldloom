@@ -9,8 +9,6 @@ import java.nio.IntBuffer
 import kotlin.math.*
 
 internal const val WATER_LEVEL_Y = 0.72f
-internal const val CHUNK_CELLS = 16
-internal const val CHUNK_GRID = WORLD_SIZE / CHUNK_CELLS // 6 x 6 = 36 chunks
 
 /**
  * Continuous height function shared by terrain meshes, instanced buildings/trees/citizens,
@@ -50,17 +48,16 @@ internal fun cellElevationHeight(world: WorldSnapshot, x: Int, z: Int): Float {
 }
 
 /**
- * Manages the 36 (6x6) 3D Terrain Chunks + the continuous animated Ocean/River Water Mesh.
- * Rebuilds GPU buffers cleanly on terrainRevision or lens changes with zero frame hitching.
+ * Manages a single merged 3D Terrain VBO/IBO (1 draw call instead of 36!) +
+ * a lightweight 32x32 continuous animated Ocean/River Water Mesh.
+ * Rebuilds GPU buffers only on terrainRevision, season, lens, or border changes,
+ * and cleans up all enabled vertex attribute arrays after each draw pass.
  */
 internal class GlTerrainManager {
-    private class ChunkGpu(
-        var vbo: Int = 0,
-        var ibo: Int = 0,
-        var indexCount: Int = 0
-    )
+    private var terrainVbo = 0
+    private var terrainIbo = 0
+    private var terrainIndexCount = 0
 
-    private val chunks = Array(CHUNK_GRID * CHUNK_GRID) { ChunkGpu() }
     private var waterVbo = 0
     private var waterIbo = 0
     private var waterIndexCount = 0
@@ -71,11 +68,34 @@ internal class GlTerrainManager {
     private var builtLens = DataLens.NORMAL
     private var builtBorderKey = -1
 
+    // Reusable buffers to avoid GC spikes during terraforming
+    private var terrainFloatBuf: FloatBuffer? = null
+    private var terrainIntBuf: IntBuffer? = null
+    private var waterFloatBuf: FloatBuffer? = null
+    private var waterIntBuf: IntBuffer? = null
+    private val heights = FloatArray(WORLD_SIZE * WORLD_SIZE)
+    private val ownerMap = IntArray(WORLD_SIZE * WORLD_SIZE)
+    private val terrainFloats = FloatArray(WORLD_SIZE * WORLD_SIZE * 14)
+
+    fun resetForNewContext() {
+        // Old GL buffer handles belong to a destroyed context; clear without deleting
+        terrainVbo = 0
+        terrainIbo = 0
+        terrainIndexCount = 0
+        waterVbo = 0
+        waterIbo = 0
+        waterIndexCount = 0
+        builtWorldId = ""
+        builtTerrainRev = -1
+        builtBorderKey = -1
+    }
+
     fun ensureUpToDate(world: WorldSnapshot, lens: DataLens) {
         val borderKey = world.neighbors.fold(world.playerTerritoryRadius) { acc, n ->
             acc * 31 + n.id * 17 + n.territoryRadius + n.x * 3 + n.y * 7 + (if (n.hasDispute) 1 else 0)
         }
-        val needsFull = world.worldId != builtWorldId ||
+        val needsFull = terrainVbo == 0 ||
+            world.worldId != builtWorldId ||
             world.terrainRevision != builtTerrainRev ||
             world.season != builtSeason ||
             lens != builtLens ||
@@ -89,9 +109,7 @@ internal class GlTerrainManager {
         builtLens = lens
         builtBorderKey = borderKey
 
-        // Precompute smoothed heightmap once for all 36 chunks
         val n = WORLD_SIZE
-        val heights = FloatArray(n * n)
         for (z in 0 until n) {
             for (x in 0 until n) {
                 var sum = cellElevationHeight(world, x, z) * 2.2f
@@ -104,8 +122,8 @@ internal class GlTerrainManager {
             }
         }
 
-        // Precompute territory owner array for crisp kingdom borders
-        val ownerMap = IntArray(n * n) { -1 }
+        // Precompute territory owner map
+        ownerMap.fill(-1)
         val pR2 = (world.playerTerritoryRadius * world.playerTerritoryRadius).toFloat()
         for (z in 0 until n) {
             for (x in 0 until n) {
@@ -134,48 +152,32 @@ internal class GlTerrainManager {
             }
         }
 
-        val serviceCenters = world.structures
-            .filter { it.isComplete && (it.type == StructureType.WELL || it.type == StructureType.CISTERN || it.type == StructureType.SCHOOL || it.type == StructureType.CLINIC || it.type == StructureType.MARKET || it.type == StructureType.GUARD_POST) }
-            .map { it.x to it.y }
+        val serviceCenters = if (lens == DataLens.SERVICES) {
+            world.structures
+                .filter { it.isComplete && (it.type == StructureType.WELL || it.type == StructureType.CISTERN || it.type == StructureType.SCHOOL || it.type == StructureType.CLINIC || it.type == StructureType.MARKET || it.type == StructureType.GUARD_POST) }
+                .map { it.x to it.y }
+        } else emptyList()
 
-        // Rebuild all 36 chunks
-        for (cz in 0 until CHUNK_GRID) {
-            for (cx in 0 until CHUNK_GRID) {
-                buildChunk(world, lens, heights, ownerMap, serviceCenters, cx, cz)
-            }
-        }
-        buildWaterMesh(heights)
+        buildMergedTerrainMesh(world, lens, serviceCenters)
+        buildWaterMesh()
     }
 
-    private fun buildChunk(
+    private fun buildMergedTerrainMesh(
         world: WorldSnapshot,
         lens: DataLens,
-        heights: FloatArray,
-        ownerMap: IntArray,
-        serviceCenters: List<Pair<Int, Int>>,
-        cx: Int,
-        cz: Int
+        serviceCenters: List<Pair<Int, Int>>
     ) {
         val n = WORLD_SIZE
-        val xStart = cx * CHUNK_CELLS
-        val zStart = cz * CHUNK_CELLS
-        val xEnd = min(n - 1, xStart + CHUNK_CELLS)
-        val zEnd = min(n - 1, zStart + CHUNK_CELLS)
-        val cols = xEnd - xStart + 1
-        val rows = zEnd - zStart + 1
-
-        // 14 floats per vertex: pos(3) + normal(3) + colorRGBA(4) + meta(4)
-        val floats = FloatArray(cols * rows * 14)
+        val nbColors = HashMap<Int, Long>(world.neighbors.size)
+        world.neighbors.forEach { nbColors[it.id] = it.bannerColorHex }
+        val rgbOut = FloatArray(3)
         var fi = 0
 
-        for (lz in 0 until rows) {
-            val z = zStart + lz
-            for (lx in 0 until cols) {
-                val x = xStart + lx
+        for (z in 0 until n) {
+            for (x in 0 until n) {
                 val i = z * n + x
                 val h = heights[i]
 
-                // Finite-difference surface normal for sculpted sunlit ridges
                 val hL = heights[z * n + max(0, x - 1)]
                 val hR = heights[z * n + min(n - 1, x + 1)]
                 val hU = heights[max(0, z - 1) * n + x]
@@ -187,9 +189,8 @@ internal class GlTerrainManager {
                 nx /= nLen; ny /= nLen; nz /= nLen
 
                 val slope = 1f - ny
-                val (r, g, b) = computeTileRgb(world, x, z, h, slope, ownerMap)
+                computeTileRgb(world, x, z, h, slope, nbColors, rgbOut)
 
-                // Soft concave valley AO
                 val avgNeighborH = (hL + hR + hU + hD) * 0.25f
                 val ao = (1f - (avgNeighborH - h).coerceIn(0f, 0.85f) * 0.36f).coerceIn(0.64f, 1f)
 
@@ -201,55 +202,79 @@ internal class GlTerrainManager {
                     else -> 0f
                 }
 
-                floats[fi++] = x.toFloat()
-                floats[fi++] = h
-                floats[fi++] = z.toFloat()
-                floats[fi++] = nx
-                floats[fi++] = ny
-                floats[fi++] = nz
-                floats[fi++] = r
-                floats[fi++] = g
-                floats[fi++] = b
-                floats[fi++] = ao
-                floats[fi++] = lensVal
-                floats[fi++] = hazardCode
-                floats[fi++] = x.toFloat()
-                floats[fi++] = z.toFloat()
+                terrainFloats[fi++] = x.toFloat()
+                terrainFloats[fi++] = h
+                terrainFloats[fi++] = z.toFloat()
+                terrainFloats[fi++] = nx
+                terrainFloats[fi++] = ny
+                terrainFloats[fi++] = nz
+                terrainFloats[fi++] = rgbOut[0]
+                terrainFloats[fi++] = rgbOut[1]
+                terrainFloats[fi++] = rgbOut[2]
+                terrainFloats[fi++] = ao
+                terrainFloats[fi++] = lensVal
+                terrainFloats[fi++] = hazardCode
+                terrainFloats[fi++] = x.toFloat()
+                terrainFloats[fi++] = z.toFloat()
             }
         }
 
-        val indices = IntArray((cols - 1) * (rows - 1) * 6)
-        var ii = 0
-        for (lz in 0 until rows - 1) {
-            for (lx in 0 until cols - 1) {
-                val tl = lz * cols + lx
-                val tr = tl + 1
-                val bl = tl + cols
-                val br = bl + 1
-                indices[ii++] = tl; indices[ii++] = bl; indices[ii++] = tr
-                indices[ii++] = tr; indices[ii++] = bl; indices[ii++] = br
-            }
-        }
-
-        val chunk = chunks[cz * CHUNK_GRID + cx]
-        if (chunk.vbo == 0) {
+        val firstInit = terrainVbo == 0
+        if (firstInit) {
             val ids = IntArray(2)
             GLES30.glGenBuffers(2, ids, 0)
-            chunk.vbo = ids[0]
-            chunk.ibo = ids[1]
+            terrainVbo = ids[0]
+            terrainIbo = ids[1]
+
+            // Static index buffer uploaded ONCE per GL context!
+            val totalIndices = (n - 1) * (n - 1) * 6
+            val indices = IntArray(totalIndices)
+            var ii = 0
+            for (z in 0 until n - 1) {
+                for (x in 0 until n - 1) {
+                    val tl = z * n + x
+                    val tr = tl + 1
+                    val bl = tl + n
+                    val br = bl + 1
+                    indices[ii++] = tl; indices[ii++] = bl; indices[ii++] = tr
+                    indices[ii++] = tr; indices[ii++] = bl; indices[ii++] = br
+                }
+            }
+            val iBuf = terrainIntBuf?.takeIf { it.capacity() >= totalIndices } ?: ByteBuffer
+                .allocateDirect(totalIndices * 4)
+                .order(ByteOrder.nativeOrder())
+                .asIntBuffer()
+                .also { terrainIntBuf = it }
+            iBuf.clear()
+            iBuf.put(indices)
+            iBuf.position(0)
+            GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, terrainIbo)
+            GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, totalIndices * 4, iBuf, GLES30.GL_STATIC_DRAW)
+            GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, 0)
+            terrainIndexCount = totalIndices
         }
-        uploadFloatVbo(chunk.vbo, floats)
-        uploadIntIbo(chunk.ibo, indices)
-        chunk.indexCount = indices.size
+
+        val fBuf = terrainFloatBuf?.takeIf { it.capacity() >= terrainFloats.size } ?: ByteBuffer
+            .allocateDirect(terrainFloats.size * 4)
+            .order(ByteOrder.nativeOrder())
+            .asFloatBuffer()
+            .also { terrainFloatBuf = it }
+        fBuf.clear()
+        fBuf.put(terrainFloats)
+        fBuf.position(0)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, terrainVbo)
+        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, terrainFloats.size * 4, fBuf, GLES30.GL_STATIC_DRAW)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
     }
 
-    private fun buildWaterMesh(heights: FloatArray) {
-        // Subdivided 48x48 water surface extending slightly beyond map bounds so ocean fades cleanly into planet sphere!
-        val grid = 52
+    private fun buildWaterMesh() {
+        // Lightweight 34x34 subdivided water surface extending smoothly to the planet horizon
+        val grid = 34
         val minCoord = -18f
         val maxCoord = (WORLD_SIZE + 17).toFloat()
         val span = maxCoord - minCoord
-        val verts = FloatArray((grid + 1) * (grid + 1) * 4)
+        val vertCount = (grid + 1) * (grid + 1) * 4
+        val verts = FloatArray(vertCount)
         var vi = 0
         for (gz in 0..grid) {
             val wz = minCoord + (gz.toFloat() / grid) * span
@@ -260,7 +285,7 @@ internal class GlTerrainManager {
                     val iz = wz.toInt().coerceIn(0, WORLD_SIZE - 1)
                     WATER_LEVEL_Y - heights[iz * WORLD_SIZE + ix]
                 } else {
-                    1.6f // Open planet ocean outside island
+                    1.6f
                 }
                 verts[vi++] = wx
                 verts[vi++] = WATER_LEVEL_Y
@@ -268,54 +293,81 @@ internal class GlTerrainManager {
                 verts[vi++] = depth
             }
         }
-        val indices = IntArray(grid * grid * 6)
-        var ii = 0
-        val stride = grid + 1
-        for (gz in 0 until grid) {
-            for (gx in 0 until grid) {
-                val tl = gz * stride + gx
-                val tr = tl + 1
-                val bl = tl + stride
-                val br = bl + 1
-                indices[ii++] = tl; indices[ii++] = bl; indices[ii++] = tr
-                indices[ii++] = tr; indices[ii++] = bl; indices[ii++] = br
-            }
-        }
-        if (waterVbo == 0) {
+
+        val firstInit = waterVbo == 0
+        if (firstInit) {
             val ids = IntArray(2)
             GLES30.glGenBuffers(2, ids, 0)
             waterVbo = ids[0]
             waterIbo = ids[1]
+
+            val totalIndices = grid * grid * 6
+            val indices = IntArray(totalIndices)
+            var ii = 0
+            val stride = grid + 1
+            for (gz in 0 until grid) {
+                for (gx in 0 until grid) {
+                    val tl = gz * stride + gx
+                    val tr = tl + 1
+                    val bl = tl + stride
+                    val br = bl + 1
+                    indices[ii++] = tl; indices[ii++] = bl; indices[ii++] = tr
+                    indices[ii++] = tr; indices[ii++] = bl; indices[ii++] = br
+                }
+            }
+            val iBuf = waterIntBuf?.takeIf { it.capacity() >= totalIndices } ?: ByteBuffer
+                .allocateDirect(totalIndices * 4)
+                .order(ByteOrder.nativeOrder())
+                .asIntBuffer()
+                .also { waterIntBuf = it }
+            iBuf.clear()
+            iBuf.put(indices)
+            iBuf.position(0)
+            GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, waterIbo)
+            GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, totalIndices * 4, iBuf, GLES30.GL_STATIC_DRAW)
+            GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, 0)
+            waterIndexCount = totalIndices
         }
-        uploadFloatVbo(waterVbo, verts)
-        uploadIntIbo(waterIbo, indices)
-        waterIndexCount = indices.size
+
+        val fBuf = waterFloatBuf?.takeIf { it.capacity() >= verts.size } ?: ByteBuffer
+            .allocateDirect(verts.size * 4)
+            .order(ByteOrder.nativeOrder())
+            .asFloatBuffer()
+            .also { waterFloatBuf = it }
+        fBuf.clear()
+        fBuf.put(verts)
+        fBuf.position(0)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, waterVbo)
+        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, verts.size * 4, fBuf, GLES30.GL_STATIC_DRAW)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
     }
 
-    fun drawTerrain(program: Int) {
-        GLES30.glUseProgram(program)
+    fun drawTerrain() {
+        if (terrainIndexCount == 0 || terrainVbo == 0) return
         val stride = 14 * 4
-        for (chunk in chunks) {
-            if (chunk.indexCount == 0 || chunk.vbo == 0) continue
-            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, chunk.vbo)
-            GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, chunk.ibo)
-            GLES30.glEnableVertexAttribArray(0)
-            GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, stride, 0)
-            GLES30.glEnableVertexAttribArray(1)
-            GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, stride, 3 * 4)
-            GLES30.glEnableVertexAttribArray(2)
-            GLES30.glVertexAttribPointer(2, 4, GLES30.GL_FLOAT, false, stride, 6 * 4)
-            GLES30.glEnableVertexAttribArray(3)
-            GLES30.glVertexAttribPointer(3, 4, GLES30.GL_FLOAT, false, stride, 10 * 4)
-            GLES30.glDrawElements(GLES30.GL_TRIANGLES, chunk.indexCount, GLES30.GL_UNSIGNED_INT, 0)
-        }
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, terrainVbo)
+        GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, terrainIbo)
+        GLES30.glEnableVertexAttribArray(0)
+        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, stride, 0)
+        GLES30.glEnableVertexAttribArray(1)
+        GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, stride, 3 * 4)
+        GLES30.glEnableVertexAttribArray(2)
+        GLES30.glVertexAttribPointer(2, 4, GLES30.GL_FLOAT, false, stride, 6 * 4)
+        GLES30.glEnableVertexAttribArray(3)
+        GLES30.glVertexAttribPointer(3, 4, GLES30.GL_FLOAT, false, stride, 10 * 4)
+
+        GLES30.glDrawElements(GLES30.GL_TRIANGLES, terrainIndexCount, GLES30.GL_UNSIGNED_INT, 0)
+
+        GLES30.glDisableVertexAttribArray(0)
+        GLES30.glDisableVertexAttribArray(1)
+        GLES30.glDisableVertexAttribArray(2)
+        GLES30.glDisableVertexAttribArray(3)
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
         GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, 0)
     }
 
-    fun drawWater(program: Int) {
+    fun drawWater() {
         if (waterIndexCount == 0 || waterVbo == 0) return
-        GLES30.glUseProgram(program)
         val stride = 4 * 4
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, waterVbo)
         GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, waterIbo)
@@ -323,22 +375,13 @@ internal class GlTerrainManager {
         GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, stride, 0)
         GLES30.glEnableVertexAttribArray(1)
         GLES30.glVertexAttribPointer(1, 1, GLES30.GL_FLOAT, false, stride, 3 * 4)
+
         GLES30.glDrawElements(GLES30.GL_TRIANGLES, waterIndexCount, GLES30.GL_UNSIGNED_INT, 0)
+
+        GLES30.glDisableVertexAttribArray(0)
+        GLES30.glDisableVertexAttribArray(1)
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
         GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, 0)
-    }
-
-    fun release() {
-        val ids = mutableListOf<Int>()
-        for (c in chunks) {
-            if (c.vbo != 0) ids += c.vbo
-            if (c.ibo != 0) ids += c.ibo
-            c.vbo = 0; c.ibo = 0; c.indexCount = 0
-        }
-        if (waterVbo != 0) { ids += waterVbo; waterVbo = 0 }
-        if (waterIbo != 0) { ids += waterIbo; waterIbo = 0 }
-        if (ids.isNotEmpty()) GLES30.glDeleteBuffers(ids.size, ids.toIntArray(), 0)
-        builtWorldId = ""
     }
 
     private fun computeTileRgb(
@@ -347,37 +390,33 @@ internal class GlTerrainManager {
         z: Int,
         h: Float,
         slope: Float,
-        ownerMap: IntArray
-    ): Triple<Float, Float, Float> {
+        nbColors: HashMap<Int, Long>,
+        out: FloatArray
+    ) {
         val i = z * WORLD_SIZE + x
         val e = w.elevation[i]
         val biome = Biome.fromId(w.biomeIds[i])
 
         var r: Float; var g: Float; var b: Float
         if (h < WATER_LEVEL_Y + 0.08f) {
-            // Sandy riverbed / seabed beneath transparent water
             r = 0.72f; g = 0.67f; b = 0.48f
         } else if (e >= 5 || h >= 4.75f) {
-            // Snow-capped alpine summits
             r = 0.90f; g = 0.94f; b = 0.97f
         } else if (slope > 0.24f) {
-            // Stratified cliff rock faces
             val strata = if ((h * 3f).toInt() % 2 == 0) 0.94f else 1.04f
             r = 0.56f * strata; g = 0.52f * strata; b = 0.46f * strata
         } else {
-            val base = when (biome) {
-                Biome.FLOODPLAIN -> Triple(0.38f, 0.64f, 0.29f)
-                Biome.MEADOW -> Triple(0.54f, 0.74f, 0.34f)
-                Biome.DENSE_FOREST -> Triple(0.24f, 0.52f, 0.30f)
-                Biome.ORCHARD -> Triple(0.45f, 0.69f, 0.31f)
-                Biome.ROCKY_HIGHLAND -> Triple(0.62f, 0.59f, 0.52f)
-                Biome.MARSH -> Triple(0.31f, 0.54f, 0.43f)
-                Biome.COAST_MANGROVE -> Triple(0.86f, 0.78f, 0.54f)
-                Biome.ARID_STEPPE -> Triple(0.79f, 0.63f, 0.38f)
+            when (biome) {
+                Biome.FLOODPLAIN -> { r = 0.38f; g = 0.64f; b = 0.29f }
+                Biome.MEADOW -> { r = 0.54f; g = 0.74f; b = 0.34f }
+                Biome.DENSE_FOREST -> { r = 0.24f; g = 0.52f; b = 0.30f }
+                Biome.ORCHARD -> { r = 0.45f; g = 0.69f; b = 0.31f }
+                Biome.ROCKY_HIGHLAND -> { r = 0.62f; g = 0.59f; b = 0.52f }
+                Biome.MARSH -> { r = 0.31f; g = 0.54f; b = 0.43f }
+                Biome.COAST_MANGROVE -> { r = 0.86f; g = 0.78f; b = 0.54f }
+                Biome.ARID_STEPPE -> { r = 0.79f; g = 0.63f; b = 0.38f }
             }
-            r = base.first; g = base.second; b = base.third
 
-            // Seasonal color mood
             when (w.season) {
                 Season.FLOWERS -> { g = min(1f, g + 0.04f); r = min(1f, r + 0.02f) }
                 Season.SUN -> { r = min(1f, r + 0.05f); g = min(1f, g + 0.02f); b = max(0f, b - 0.03f) }
@@ -385,14 +424,12 @@ internal class GlTerrainManager {
                 Season.WATERS -> { b = min(1f, b + 0.03f) }
             }
 
-            // Golden beaches hugging the shoreline
             if (h < WATER_LEVEL_Y + 0.35f) {
                 r = r * 0.45f + 0.88f * 0.55f
                 g = g * 0.45f + 0.79f * 0.55f
                 b = b * 0.45f + 0.56f * 0.55f
             }
 
-            // Sparkling copper/iron ore veins!
             if (w.oreRichness[i] > 0) {
                 r = r * 0.52f + 0.86f * 0.48f
                 g = g * 0.52f + 0.50f * 0.48f
@@ -400,13 +437,12 @@ internal class GlTerrainManager {
             }
         }
 
-        // Crisp Kingdom Territory Border Ribbon
         val owner = ownerMap[i]
         if (owner >= 0 && x > 0 && x < WORLD_SIZE - 1 && z > 0 && z < WORLD_SIZE - 1) {
             val isEdge = ownerMap[i - 1] != owner || ownerMap[i + 1] != owner ||
                 ownerMap[i - WORLD_SIZE] != owner || ownerMap[i + WORLD_SIZE] != owner
             if (isEdge) {
-                val hex = if (owner == 0) 0xFF14D9B5L else (w.neighbors.find { it.id == owner }?.bannerColorHex ?: 0xFFD97706L)
+                val hex = if (owner == 0) 0xFF14D9B5L else (nbColors[owner] ?: 0xFFD97706L)
                 val br = ((hex shr 16) and 0xFF) / 255f
                 val bg = ((hex shr 8) and 0xFF) / 255f
                 val bb = (hex and 0xFF) / 255f
@@ -416,7 +452,9 @@ internal class GlTerrainManager {
             }
         }
 
-        return Triple(r.coerceIn(0f, 1f), g.coerceIn(0f, 1f), b.coerceIn(0f, 1f))
+        out[0] = r.coerceIn(0f, 1f)
+        out[1] = g.coerceIn(0f, 1f)
+        out[2] = b.coerceIn(0f, 1f)
     }
 
     private fun computeLensScalar(
@@ -454,27 +492,5 @@ internal class GlTerrainManager {
                 else -> 0.12f
             }
         }
-    }
-
-    private fun uploadFloatVbo(vbo: Int, data: FloatArray) {
-        val buf: FloatBuffer = ByteBuffer.allocateDirect(data.size * 4)
-            .order(ByteOrder.nativeOrder())
-            .asFloatBuffer()
-            .put(data)
-        buf.position(0)
-        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo)
-        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, data.size * 4, buf, GLES30.GL_STATIC_DRAW)
-        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
-    }
-
-    private fun uploadIntIbo(ibo: Int, data: IntArray) {
-        val buf: IntBuffer = ByteBuffer.allocateDirect(data.size * 4)
-            .order(ByteOrder.nativeOrder())
-            .asIntBuffer()
-            .put(data)
-        buf.position(0)
-        GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, ibo)
-        GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, data.size * 4, buf, GLES30.GL_STATIC_DRAW)
-        GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, 0)
     }
 }
