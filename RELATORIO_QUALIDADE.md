@@ -1,28 +1,27 @@
-# Relatório Final de Qualidade — Mil Margens (`1.0.0-rc1`)
+# Relatório de Qualidade — Mil Margens (`v2.2.0` · `versionCode = 13`)
 
-[Plano mestre](PLANO.md) · [Progresso](PROGRESSO.md) · [Matriz Q01–Q22](docs/12-qualidade.md) · [Licenças](LICENSES.md) · [Privacidade](PRIVACIDADE.md)
+[Guia do Desenvolvedor](docs/DEVELOPER_GUIDE.md) · [Progresso](PROGRESSO.md) · [Matriz de Qualidade](docs/12-qualidade.md) · [Licenças](LICENSES.md) · [Privacidade](PRIVACIDADE.md)
 
-## Resumo executivo
+---
 
-- **Versão avaliada**: `1.0.0-rc1` (`Godot 4.8.stable.official.6b1d9928d`, `GL Compatibility`).
-- **Suíte headless ([run_all.gd](game/tests/run_all.gd))**: valida determinismo, balanço canônico `F01`, mundos gerados em 4 formatos, 8 biomas, poderes em cadeia, economia/impostos com conservação exata de moedas, ciclos de 100 anos em 10 sementes, governos/11 leis/eleições/diplomacia/Paz Dourada, Grandes Monumentos da Era 6, 5 Histórias de lançamento, Genealogia, Comparador A/B, backup JSON e migração `v1 → v2` com proteção contra versões futuras (`format > FORMAT_VERSION`).
-- **Internacionalização e documentação**: catálogos `pt_BR.po` e `en.po` com paridade exata de chaves e todos os documentos Markdown sem links quebrados.
-- **Dispositivo físico Android (Samsung Galaxy A52s, Android 14)**: APK `builds/android/mil-margens-debug.apk` executado em PT-BR e EN, Tema Claro e Tema Escuro, Entardecer das Lanternas, *Pill Dock*, editor de vales/família, 5 Histórias e Comparador A/B com `0` erros no `logcat`.
+## Resumo Técnico
 
-## Situação da matriz Q01–Q22
+- **Versão atual:** `2.2.0` (`versionCode = 13`), `applicationId = com.aistudio.milmargens.vrmkqp`, `minSdk = 24`, `compileSdk/targetSdk = 36`.
+- **Base limpa:** 30 arquivos Kotlin (~15.636 linhas), zero código legado (Godot `game/` e renderizador 2D `ui/diorama/` removidos, dependência `coil-compose` comentada, fontes/imagens mortas removidas).
+- **Compilação verificada:** `:app:assembleDebug` e `:app:assembleRelease` compilando limpos sem erros no Gradle Kotlin DSL / AGP 9.1.1 / Kotlin 2.2.21.
 
-| Grupo | Provas | Situação atual | Observação |
-|---|---|---|---|
-| **Fundação e toque** | `Q01`–`Q05` | Aprovado parcial | `Q01`/`Q02` e toque/pinça testados em headless + Galaxy A52s; varredura formal completa em paisagem/canhoto e iOS listadas abaixo. |
-| **F01 e compreensão** | `Q06` | Pendente | Mecânica `F01` validada em headless e Android; **ensaio presencial com 5 jogadores ainda não realizado**. |
-| **Persistência e ramos** | `Q07`, `Q08`, `Q11`, `Q17` | **Aprovado em suíte** | Gravação atômica com SHA-256, lixeira, simulação de falha, ramificação A/B, backup JSON e migração `v1 → v2` + rejeição segura de `format=99`. |
-| **Economia e 100 anos** | `Q09`, `Q10`, `Q12`, `Q13`, `Q14`, `Q21`, `Q22` | **Aprovado em suíte** | Conservação exata de moedas, rotas, tutela/herança, protesto/êxodo, eleições/leis, custódia comercial, disputas/Paz Dourada e 100 anos × 10 sementes. |
-| **Conteúdo e UI 1.0** | `Q15`, `Q16`, `Q20` | **Aprovado parcial** | 5 Histórias, 4 Monumentos Era 6, genealogia, Tema Escuro, escala `200%` em `320×568` e `accessibility_name` verificados; **revisão manual com TalkBack/VoiceOver pendente**. |
-| **Térmica e pacotes loja** | `Q18`, `Q19` | Pendente | **Sessão térmica contínua de 20–30 min em hardware real, pacote Release assinado final e validação iOS em macOS pendentes.** |
+## Verificações Implementadas na Arquitetura
 
-## Riscos e pendências antes da publicação em loja
+| Área | Situação | Detalhes |
+|---|---|---|
+| **Renderização 3D & Fluidez** | **Otimizado** | OpenGL ES 3.0 em superfície única persistente, terreno 1 draw call, hardware instancing, zero alocação por frame na thread GL, uniform cache, `glCamera` isolada, frame pacing 30 FPS. |
+| **UX/UI & Responsividade** | **Concluído** | Design *Atlas Cartográfico Vivo*, Home 3D interativa, Menu de Pausa integrado, HUD compacto sem cortes em Retrato/Paisagem, Modo Contemplação, modo canhoto (Retrato e Paisagem), `48.dp` touch targets e `testTag` nos controles primários. |
+| **Acessibilidade** | **Implementado** | Perfis daltônicos Okabe-Ito (`DEUTERANOPIA`, `PROTANOPIA`, `TRITANOPIA`), Alto Contraste, `reduceMotion`, `textScale` até `1.35×`, `tapOnlyPaint`, sensibilidade/inversão de câmera e selos `ConfirmSealDialog` para ações destrutivas. |
+| **Persistência Offline** | **Implementado** | Índice SQLite (`mil_margens_index.db`) + snapshots `.json.gz` atômicos + ramificação e Comparador A/B + backup/importação JSON + `ignoreUnknownKeys = true`. |
+| **Internacionalização** | **Implementado** | 100% bilíngue `PT-BR` e `EN` via `tr(lang, pt, en)` com troca imediata em runtime. |
 
-1. **Ensaio térmico `Q18` (30 minutos)** em aparelho Android intermediário sem recarga externa.
-2. **Leitura manual em `TalkBack` (Android) e `VoiceOver` (iOS)** + **ensaio `Q06` com 5 pessoas**.
-3. **Exportação Release assinada (`Q19`)** com keystore de produção e assinatura iOS em macOS.
-4. **Ativos musicais/tipográficos dedicados** (*Source Serif 4 / Source Sans 3* e peças acústicas), caso se decida substituir a fonte padrão e o sintetizador procedural `SoundScape`.
+## Pendências Recomendadas para Futuros Releases (Play Store)
+
+1. Adicionar testes unitários JVM em `app/src/test/` para `WorldSimulation`, `SocietyAndRivalsEngine` e `WorldStorage`.
+2. Configurar keystore de produção externa e ativar `isMinifyEnabled = true` (com regras R8 para `kotlinx.serialization`) antes de subir `.aab` na Google Play Store.
+3. Realizar bateria manual de 30 minutos de teste térmico e leitura completa com TalkBack em dispositivo físico intermediário.

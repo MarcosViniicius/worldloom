@@ -28,7 +28,13 @@ data class AppPreferences(
     val ambienceVolume: Float = 0.70f,
     val sfxVolume: Float = 0.85f,
     val graphicsQuality: GraphicsQuality = GraphicsQuality.HIGH,
-    val leftHandedLandscape: Boolean = false
+    val leftHandedLandscape: Boolean = false,
+    val leftHandedPortrait: Boolean = false,
+    val colorblindProfile: String = "STANDARD",
+    val highContrast: Boolean = false,
+    val cameraSensitivity: Float = 1.0f,
+    val invertCameraPan: Boolean = false,
+    val tapOnlyPaint: Boolean = false
 )
 
 @Serializable

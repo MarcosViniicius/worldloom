@@ -1,60 +1,46 @@
-# Como trabalhar em Mil Margens
+# Guia para Desenvolvedores e Agentes — Mil Margens
 
-Este repositório começou por uma especificação. O pedido que originou M0 limitou a entrega a documentação. Uma nova solicitação de implementação pode iniciar M1. Não confundir uma tarefa descrita para o futuro com autorização para executá-la na sessão atual.
+Este documento define as convenções de engenharia, fronteiras de módulos e regras operacionais para trabalhar no repositório **Mil Margens** (`v2.2.0+`, aplicação 100% nativa Android em Kotlin, Jetpack Compose e OpenGL ES 3.0).
 
-## Antes de alterar o projeto
+> **Histórico:** O protótipo legado em Godot (`game/`) e o renderizador isométrico 2D antigo (`ui/diorama/`) foram removidos definitivamente. Toda evolução ocorre exclusivamente em `app/`.
 
-1. Ler [README](README.md), [plano mestre](PLANO.md) e [progresso real](PROGRESSO.md). Conferir também as mudanças locais. Não descartar trabalho existente.
-2. Identificar o primeiro item liberado pelo pedido atual. Ler os documentos donos das regras, os testes de aceite correspondentes e as [decisões](docs/13-decisoes.md). Ao mexer em qualquer tela, incluir [DESIGN](DESIGN.md) e [interface](docs/08-interface.md).
-3. Declarar no registro da tarefa a pessoa ou modelo responsável, arquivos ou módulos afetados, dependências e evidência esperada. Se a tarefa for só análise, evitar alterações fora do pedido.
-4. Distinguir requisito do usuário, decisão de projeto, hipótese numérica e estado implementado. A instrução atual do usuário prevalece sobre planos anteriores. Este guia não autoriza publicação, instalação em telefone de terceiros, envio de arquivos ou uso de credenciais.
+---
 
-## Uma fonte para cada regra
+## 1. Antes de Alterar o Código
 
-| Tema | Fonte de verdade |
-|---|---|
-| Objetivo, escopo e ordem | [PLANO.md](PLANO.md) |
-| Status e pendência | [PROGRESSO.md](PROGRESSO.md) |
-| Mecânicas | [Experiência](docs/01-experiencia.md), [mundo](docs/02-mundo.md), [pessoas](docs/03-pessoas.md), [cidade](docs/04-cidades.md), [governo](docs/05-governo.md) |
-| Caso de referência, memória e comparação | [Crônicas](docs/06-cronicas.md) |
-| Visual, arte e navegação | [DESIGN.md](DESIGN.md), [arte](docs/07-arte.md), [interface](docs/08-interface.md) |
-| Fronteiras de módulos e dados persistidos | [Arquitetura](docs/09-arquitetura.md) e [dados](docs/10-dados.md) |
-| Ambiente, comandos e testes | [Compilação](docs/11-compilacao.md) e [qualidade](docs/12-qualidade.md) |
+1. Leia [README.md](README.md), [docs/DEVELOPER_GUIDE.md](docs/DEVELOPER_GUIDE.md) e [PROGRESSO.md](PROGRESSO.md) para entender o estado atual dos 30 arquivos Kotlin.
+2. Ao mexer em qualquer tela, painel, diálogo ou cor, consulte [DESIGN.md](DESIGN.md) e reutilize os primitivos de `ui/components/AtlasDesignSystem.kt` e tokens de `MilTheme.colors` (nunca hardcode cores hex fora do tema ou dados de túnica/facção).
+3. Respeite as fronteiras entre **Simulação pura** (`sim/`), **Orquestração** (`viewmodel/`), **Motor 3D** (`ui/gl/`), **Áudio** (`audio/`) e **Interface** (`ui/components/` + `ui/theme/`).
 
-Se duas páginas divergirem, consultar a fonte do assunto e o registro de decisões. Corrigir resumo e referência na mesma mudança. Se houver risco de perder dados ou contrariar requisito do usuário, manter o estado seguro, registrar o conflito específico e avançar o que for independente. Não fazer uma segunda implementação para contornar a divergência.
+---
 
-## Trabalho entre vários modelos
+## 2. Fronteiras de Módulos
 
-As frentes abaixo definem propriedade de arquivos, sem exigir execução simultânea ou criação de agentes. Uma pessoa pode ocupar várias frentes. Se houver mais de um colaborador, combinar reservas de tarefa antes das alterações e usar uma frente de integração para arquivos compartilhados.
-
-| Frente | Responsabilidade | Combinar antes de mudar |
+| Pacote (`com.milmargens.*`) | Responsabilidade | Regra de ouro |
 |---|---|---|
-| Integração | Sessão, ciclo de vida, projeto Godot, perfis de exportação, revisão e progresso central | Versão do motor, entradas da cena e integração das entregas |
-| Simulação | Calendário, terreno, economia, população e política | Comandos públicos, determinismo, idioma neutro e casos de referência |
-| Apresentação | Arte, câmera, animação, toque e áudio | Unidades, seleção, níveis de detalhe e orçamento |
-| Experiência | Tema, painéis, navegação, acessibilidade e traduções | Contratos de leitura, design, nomes das chaves e duas orientações |
-| Dados e qualidade | Persistência, migração, testes, relatórios e desempenho | Esquema, cargas de referência, arquivos de teste e compatibilidade |
+| `sim/` | Modelos imutáveis (`WorldSnapshot`), gerador procedural (`TerrainGenerator`), fábrica (`WorldFactory`), motor econômico/climático (`WorldSimulation`), sociedade/rivais (`SocietyAndRivalsEngine`) e persistência (`WorldStorage`). | **Zero dependência de Compose ou OpenGL.** Exceto `WorldStorage` (que usa `Context`/SQLite), todo `sim/` deve permanecer puro e determinístico via `DeterministicRng`. |
+| `viewmodel/` | `GameViewModel` (`AndroidViewModel`), loop de tempo real (`MutableStateFlow<MilMargensUiState>`), dispatch de comandos, gerenciamento de diálogos, câmera, ramificações e integração com `SoundScape` e `WorldStorage`. | Nunca bloquear a Main Thread com I/O de disco ou reconstruções pesadas; manter o estado imutável e previsível. |
+| `ui/gl/` | Pipeline OpenGL ES 3.0: shaders GLSL (`GlShaderLib`), terreno + água (`GlTerrainChunks`), 29 malhas procedurais (`GlMeshLibrary`), câmera/raycasting (`GlCameraController`), renderer sem churn de GC (`MilMargensGlRenderer`) e bridge Compose + gestos + placas cartográficas (`DioramaGlView`). | **Zero alocação por frame na thread GL.** Cachear `glGetUniformLocation`, reutilizar `FloatArrayBuilder`/buffers off-heap e manter `glCamera` exclusivo da thread GL (sem race condition com a UI). |
+| `ui/theme/` | Paletas Pergaminho & Latão / Obsidiana & Latão + perfis daltônicos Okabe-Ito + Alto Contraste (`Color.kt`), tipografia variável (`Type.kt`), `MilMargensTheme` (`Theme.kt`) e helper bilíngue `tr()` (`Strings.kt`). | Todo texto visível ao usuário deve existir em **PT-BR e EN** na mesma entrega. |
+| `ui/components/` | Design system reutilizável (`AtlasDesignSystem.kt`), Home 3D flutuante (`HomeHubScreen.kt`), Pausa (`PauseOverlay.kt`), HUD compacto (`GameHudOverlay.kt`), gavetas (`PowersSheet`, `BuildSheet`, `GovernmentSheet`, `ChronicleAndInspector`) e modais (`AtlasDialogs`, `WorldGeneratorDialog`, `FamilyAndResidentDialogs`). | Alvos de toque mínimos de **48.dp**, suporte a **Retrato e Paisagem** (incluindo modo canhoto), `testTag` em controles primários e `ConfirmSealDialog` para ações destrutivas. |
+| `audio/` | `SoundScape` — streaming PCM 16 kHz sem alocação + hápticos nativos. | Sempre pausar/retomar no ciclo de vida (`onPause`/`onResume` de `MainActivity`). |
 
-- Uma tarefa por alteração coerente. Identificar pelo código do marco e item, como M3.2. Se usar branches, preferir nomes curtos como m3-2-estoques. Não misturar refatoração geral, troca de motor e entrega funcional.
-- Um responsável por arquivo compartilhado de cada vez. Em frentes concorrentes, manter as notas na entrega da tarefa e consolidar o progresso por integração. Separar cenas por responsabilidade para evitar conflitos de edição.
-- Antes de dividir trabalho, acordar entrada, saída, dono dos dados, situação de erro e exemplo verificável. Ordem de integração recomendada para nova regra — contrato e teste, domínio, apresentação, tradução, persistência, prova completa.
-- Cada modelo registra o que realmente alterou e as limitações. Não apagar alterações alheias, inventar resultados, marcar testes não executados como aprovados ou declarar funcionamento em iOS com base só no Android.
-- Alteração que muda comportamento salvo exige avaliação de migração. Alteração visual exige prova no menor tamanho em ambas as orientações. Texto novo exige PT-BR e EN na mesma entrega. Ajuste econômico exige reconciliação e nova execução de F01 se tocar a cadeia de alimento.
+---
 
-## Critério de conclusão por tarefa
+## 3. Regras Críticas de Build e Assinatura
 
-- [ ] Entrega corresponde ao pedido e ao marco. Sem dependências ou mudanças amplas sem justificativa.
-- [ ] Caminho normal, erro e recuperação relevantes foram testados. Evidência identifica versão, ambiente e resultado.
-- [ ] Quando aplicável, rotação, pausa, restauração, acessibilidade e idiomas mantêm o estado correto.
-- [ ] Regras, testes, instruções de uso e licenças afetadas estão atualizados. Nenhum segredo, cache, binário temporário ou dado pessoal entrou na alteração.
-- [ ] [Progresso](PROGRESSO.md) reflete o estado real, registra bloqueios, riscos e uma próxima tarefa concreta. Regras não aplicáveis são identificadas com motivo.
+- **NUNCA modifique ou apague** `debug.keystore`, `debug.keystore.base64` nem os blocos `signingConfigs` / `signingConfig` em `app/build.gradle.kts` (quebra a atualização de APKs já instalados).
+- **NUNCA altere** `namespace` (`com.milmargens`) ou `applicationId` (`com.aistudio.milmargens.vrmkqp`) sem pedido explícito.
+- **NUNCA crie** `local.properties` no ambiente cloud.
+- **NUNCA execute** `./gradlew clean` sem necessidade extrema (invalida cache incremental).
+- **Sempre atualize ambos os APKs** ao preparar uma nova versão instalável: incremente `versionCode`/`versionName` em `app/build.gradle.kts` e compile tanto `:app:assembleDebug` quanto `:app:assembleRelease`.
 
-## Modelo breve de passagem de trabalho
+---
 
-> **Item e estado** — código, resultado e responsável.  
-> **Mudança** — arquivos, decisões e impacto na partida.  
-> **Prova** — procedimento reproduzível, ambiente, esperado e obtido.  
-> **Lacunas** — testes não executados, bloqueios e risco residual.  
-> **Próximo passo** — primeiro item elegível, dependências e condição de conclusão.
+## 4. Critério de Conclusão por Tarefa
 
-Ao iniciar M1, criar a menor prova executável descrita no [roteiro](PLANO.md). Usar o nome Mil Margens como provisório. A primeira evidência de implementação é o projeto abrindo e sendo testado. A existência destes guias conclui apenas M0.
+- [ ] Código compila limpo com `./gradlew :app:assembleDebug` (e `:app:assembleRelease` em entregas de versão).
+- [ ] Todo novo texto está em **PT-BR e EN**; cores respeitam Tema Claro, Tema Escuro, Perfis Okabe-Ito e Alto Contraste.
+- [ ] Alterações no `WorldSnapshot` preservam compatibilidade retroativa com JSONs antigos (`ignoreUnknownKeys = true` + valores default em propriedades novas).
+- [ ] Alterações visuais respeitam Retrato, Paisagem, Modo Canhoto, `reduceMotion` e `textScale` até `1.35f`.
+- [ ] Documentação impactada (`docs/DEVELOPER_GUIDE.md`, `PROGRESSO.md`, `DESIGN.md`) foi atualizada no mesmo commit.

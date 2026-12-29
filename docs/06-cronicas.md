@@ -18,7 +18,7 @@ Cada decisão do jogador — seja lançar um meteorito, subir o imposto de merca
 
 ## Caso canônico F01 · A primeira cheia
 
-Este caso de referência fixa a matemática determinística para arte, tutorial, simulação isolada (`game/sim/world/first_flood.gd`), localização e recuperação de partidas (`game/storage/flood_archive.gd`).
+Este caso de referência fixa a matemática determinística para arte, tutorial, simulação isolada (`sim/WorldFactory.kt` e `sim/WorldSimulation.kt`), localização (`ui/theme/Strings.kt`) e recuperação de partidas (`sim/WorldStorage.kt`).
 
 - **Local** — Figueira, no Vale da Amora. Uma praça, duas hortas, poço ativo, celeiro e três casas de quatro moradores. A casa da Amendoeira inclui Lia Moura. Seu irmão Caio vive na casa do Forno. A terceira é a casa do Junco.
 - **Ponto comum** — início do dia 1 antes do amanhecer, `12` porções livres e `24` protegidas. Duas hortas com trabalhador e água. Todos os lares ligados à praça. Registrar marco anterior à escolha. Na primeira prova, reiniciar equivale a carregar o cenário original.

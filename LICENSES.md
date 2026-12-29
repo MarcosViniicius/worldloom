@@ -1,18 +1,22 @@
-# Auditoria de Licenças e Ativos — Mil Margens
+# Auditoria de Licenças e Ativos — Mil Margens (`v2.2.0`)
 
-Última conferência: 29/12/2026 (`1.0.0-rc1`)
+Última atualização: 29/12/2026
 
-## Motor e dependências
+## Bibliotecas e SDKs (Android / Gradle)
 
-- **Godot Engine 4.8.stable** (`GL Compatibility`) — licença **MIT** ([godotengine.org/license](https://godotengine.org/license)).
-- **Android Build Template / Gradle** — componentes padrão da distribuição oficial Godot 4.8 (MIT / Apache-2.0).
+Todas as dependências em `app/build.gradle.kts` e `gradle/libs.versions.toml` possuem licenças permissivas comerciais compatíveis com distribuição em lojas:
 
-## Código, traduções e cena 3D
+- **AndroidX Core, Lifecycle, Activity Compose, Jetpack Compose & Material 3 / Icons Extended** — **Apache License 2.0**.
+- **Kotlin Standard Library & `kotlinx-serialization-json`** — **Apache License 2.0**.
+- **Android OpenGL ES 3.0 / `AudioTrack` / `SQLiteOpenHelper`** — APIs nativas do Android SDK.
 
-- **Simulação, apresentação 3D procedural, VFX, UI (`game/sim/`, `game/presentation/`, `game/ui/`, `game/storage/`, `game/content/`)** — código e geometria procedurais originais de *Mil Margens*.
-- **Catálogos de tradução (`game/i18n/pt_BR.po`, `game/i18n/en.po`)** — redação original do projeto.
-- **Ícone do aplicativo (`game/assets/icon.png`)** — ativo original incluído no repositório.
+## Fontes Tipográficas Embutidas (`app/src/main/res/font/`)
 
-## Observações para empacotamento final
+- **Cinzel** (`cinzel.ttf`) — **SIL Open Font License 1.1 (OFL-1.1)**.
+- **Plus Jakarta Sans** (`plus_jakarta_sans.ttf`) — **SIL Open Font License 1.1 (OFL-1.1)**.
+- **JetBrains Mono** (`jetbrains_mono.ttf`) — **SIL Open Font License 1.1 (OFL-1.1)**.
 
-- Fontes tipográficas personalizadas (*Source Serif 4* / *Source Sans 3* sob SIL OFL 1.1) e faixas musicais externas ainda não foram embutidas no APK atual: o protótipo utiliza a fonte padrão embutida do motor e retorno háptico nativo, evitando pendências de terceiros no pacote `1.0.0-rc1`.
+## Código, Geometria 3D e Áudio
+
+- Todo o código Kotlin (`app/src/main/java/com/milmargens/`), shaders GLSL ES 3.00 (`GlShaderLib.kt`), 29 malhas 3D procedurais (`GlMeshLibrary.kt`), sintetizador de áudio/música (`SoundScape.kt`), textos em `PT-BR`/`EN` e ícone adaptativo (`ic_launcher_foreground.xml` / `img_app_icon_fg_*.jpg`) são originais do projeto *Mil Margens*.
+- Nenhuma biblioteca de terceiros não utilizada permanece ativa no APK (`coil-compose` comentada; código legado Godot removido).

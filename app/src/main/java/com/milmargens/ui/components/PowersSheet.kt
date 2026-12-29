@@ -1,13 +1,14 @@
 package com.milmargens.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -22,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.milmargens.sim.*
+import com.milmargens.ui.theme.CinzelDisplayFamily
 import com.milmargens.ui.theme.LocalAppLanguage
 import com.milmargens.ui.theme.MilTheme
 import com.milmargens.ui.theme.tr
@@ -42,156 +44,168 @@ fun PowersSheet(
     var category by remember { mutableStateOf(PowerCategory.CLIMATE) }
     val tools = remember(category) { PowerTool.entries.filter { it.category == category } }
 
-    Surface(
-        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 18.dp, bottomEnd = 18.dp),
-        color = c.superficie.copy(alpha = 0.96f),
-        border = BorderStroke(1.dp, c.linha),
-        shadowElevation = 8.dp,
+    val categoryItems = remember(lang) {
+        PowerCategory.entries.map { cat ->
+            AtlasSegmentItem(
+                value = cat,
+                label = tr(lang, cat.namePt, cat.nameEn),
+                icon = categoryIcon(cat)
+            )
+        }
+    }
+
+    val panelAccent = if (selectedPower?.isCatastrophe == true) c.erro else c.poder
+
+    AtlasPanel(
+        accentBorder = panelAccent,
         modifier = modifier
             .fillMaxWidth()
             .testTag("powers_sheet")
     ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            // Header + Radius Chips (0, 1, 3, 5, 9)
+        // Header with integrated concentric BrushRadiusDial (frees an entire vertical row!)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, tint = c.poder, modifier = Modifier.size(20.dp))
-                    Text(tr(lang, "Poderes do Criador", "Creator Powers"), style = MaterialTheme.typography.titleMedium, color = c.tinta)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    listOf(1, 3, 5, 8).forEach { r ->
-                        val active = radius == r
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (active) c.poderSuave else c.rebaixo,
-                            border = BorderStroke(1.dp, if (active) c.poder else c.linha),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { onSelectRadius(r) }
-                        ) {
-                            Text(
-                                text = "$r",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (active) c.poder else c.tintaSecundaria,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-                    IconButton(onClick = onClose) {
-                        Icon(Icons.Rounded.Close, contentDescription = tr(lang, "Fechar", "Close"), tint = c.tintaSecundaria)
-                    }
-                }
-            }
-
-            // Journey mode sandbox unlock notice
-            if (worldMode == GameMode.JOURNEY) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = c.poderSuave,
-                    border = BorderStroke(1.dp, c.poder.copy(alpha = 0.5f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = tr(lang, "Modo Jornada: poderes divinos preservam a conquista.", "Journey Mode: divine powers are locked."),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = c.tinta,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(onClick = onSwitchSandboxCopy) {
-                            Text(tr(lang, "Cópia Livre", "Free Copy"), color = c.poder)
-                        }
-                    }
-                }
-            }
-
-            // 5 Category Tabs (covering all 7 drawers alongside Build & Gov)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                PowerCategory.entries.forEach { cat ->
-                    FilterChip(
-                        selected = category == cat,
-                        onClick = { category = cat },
-                        label = { Text(tr(lang, cat.namePt, cat.nameEn), style = MaterialTheme.typography.labelMedium) }
-                    )
-                }
-            }
-
-            // Power Cards Grid
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 104.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                items(tools, key = { it.name }) { tool ->
-                    val active = selectedPower == tool
-                    val locked = worldMode == GameMode.JOURNEY && tool.isDivineSandboxOnly
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
+                Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, tint = c.poder, modifier = Modifier.size(18.dp))
+                Text(
+                    text = tr(lang, "Poderes do Atlas", "Atlas Powers"),
+                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = CinzelDisplayFamily),
+                    color = c.tinta,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                BrushRadiusDial(
+                    radius = radius,
+                    onSelectRadius = onSelectRadius,
+                    accent = panelAccent
+                )
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Rounded.Close, contentDescription = tr(lang, "Fechar", "Close"), tint = c.tintaSecundaria)
+                }
+            }
+        }
+
+        if (worldMode == GameMode.JOURNEY) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = c.poderSuave,
+                border = BorderStroke(1.dp, c.poder.copy(alpha = 0.55f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = tr(lang, "Jornada: poderes divinos preservam a conquista.", "Journey: divine powers are sealed."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.tinta,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onSwitchSandboxCopy) {
+                        Text(tr(lang, "Cópia Livre", "Free Copy"), color = c.poder, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        AtlasSegmentedBar(
+            items = categoryItems,
+            selected = category,
+            onSelect = { category = it },
+            accentColor = panelAccent,
+            scrollable = true
+        )
+
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 106.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            items(tools, key = { it.name }) { tool ->
+                val active = selectedPower == tool
+                val locked = worldMode == GameMode.JOURNEY && tool.isDivineSandboxOnly
+                val accent = if (tool.isCatastrophe) c.erro else c.poder
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = when {
+                        active -> if (tool.isCatastrophe) c.seloLacreSuave else c.poderSuave
+                        locked -> c.rebaixo.copy(alpha = 0.7f)
+                        else -> c.superficieElevada
+                    },
+                    border = BorderStroke(
+                        width = if (active) 1.8.dp else 1.dp,
                         color = when {
-                            active -> c.poderSuave
-                            locked -> c.rebaixo.copy(alpha = 0.6f)
-                            else -> c.superficieElevada
-                        },
-                        border = BorderStroke(
-                            width = if (active) 2.dp else 1.dp,
-                            color = if (active) c.poder else if (tool.isCatastrophe) c.erro.copy(alpha = 0.5f) else c.linha
-                        ),
-                        modifier = Modifier
-                            .heightIn(min = 66.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { onSelectPower(if (active) null else tool) }
-                            .testTag("power_${tool.name.lowercase()}")
+                            active -> accent
+                            tool.isCatastrophe -> c.erro.copy(alpha = 0.55f)
+                            else -> c.linha
+                        }
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 70.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onSelectPower(if (active) null else tool) }
+                        .testTag("power_${tool.name.lowercase()}")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(CircleShape)
+                                    .background(accent.copy(alpha = 0.14f))
+                                    .border(1.dp, accent.copy(alpha = 0.4f), CircleShape),
+                                contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = powerIcon(tool),
                                     contentDescription = null,
-                                    tint = if (tool.isCatastrophe) c.erro else c.poder,
-                                    modifier = Modifier.size(18.dp)
+                                    tint = accent,
+                                    modifier = Modifier.size(15.dp)
                                 )
-                                if (locked) {
-                                    Icon(Icons.Rounded.Lock, contentDescription = null, tint = c.tintaMuted, modifier = Modifier.size(14.dp))
-                                }
                             }
-                            Text(
-                                text = tr(lang, tool.namePt, tool.nameEn),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = c.tinta,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = tr(lang, tool.descPt, tool.descEn),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = c.tintaMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            if (locked) {
+                                Icon(Icons.Rounded.Lock, contentDescription = null, tint = c.tintaMuted, modifier = Modifier.size(14.dp))
+                            } else if (tool.isCatastrophe) {
+                                Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = c.erro, modifier = Modifier.size(14.dp))
+                            } else if (active) {
+                                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = accent, modifier = Modifier.size(14.dp))
+                            }
                         }
+                        Text(
+                            text = tr(lang, tool.namePt, tool.nameEn),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (locked) c.tintaMuted else c.tinta,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = tr(lang, tool.descPt, tool.descEn),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = c.tintaMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -199,18 +213,31 @@ fun PowersSheet(
     }
 }
 
+private fun categoryIcon(cat: PowerCategory): ImageVector = when (cat) {
+    PowerCategory.TERRAIN -> Icons.Rounded.Terrain
+    PowerCategory.BIOMES -> Icons.Rounded.Forest
+    PowerCategory.CLIMATE -> Icons.Rounded.Cloud
+    PowerCategory.PEOPLE -> Icons.Rounded.AutoAwesome
+    PowerCategory.DIPLOMACY -> Icons.Rounded.Public
+}
+
 private fun powerIcon(tool: PowerTool): ImageVector = when (tool) {
     PowerTool.RAISE_TERRAIN -> Icons.Rounded.Terrain
     PowerTool.LOWER_TERRAIN -> Icons.Rounded.South
     PowerTool.FLATTEN_TERRACE -> Icons.Rounded.HorizontalRule
-    PowerTool.DIG_CANAL, PowerTool.OPEN_SPRING -> Icons.Rounded.Water
+    PowerTool.DIG_CANAL -> Icons.Rounded.Waves
+    PowerTool.OPEN_SPRING -> Icons.Rounded.WaterDrop
     PowerTool.BUILD_LEVEE_BRUSH -> Icons.Rounded.Shield
-    PowerTool.BIOME_FOREST, PowerTool.BIOME_ORCHARD -> Icons.Rounded.Forest
+    PowerTool.BIOME_FOREST -> Icons.Rounded.Forest
+    PowerTool.BIOME_ORCHARD -> Icons.Rounded.Park
     PowerTool.BIOME_HIGHLAND -> Icons.Rounded.Landscape
-    PowerTool.SPAWN_FISH, PowerTool.SPAWN_POLLINATORS, PowerTool.SPAWN_BOARS -> Icons.Rounded.Pets
-    PowerTool.FERTILE_RAIN -> Icons.Rounded.WaterDrop
+    PowerTool.SPAWN_FISH -> Icons.Rounded.SetMeal
+    PowerTool.SPAWN_POLLINATORS -> Icons.Rounded.EmojiNature
+    PowerTool.SPAWN_BOARS -> Icons.Rounded.Pets
+    PowerTool.FERTILE_RAIN -> Icons.Rounded.Grain
     PowerTool.GOLDEN_SUN -> Icons.Rounded.WbSunny
-    PowerTool.PURE_SPRING, PowerTool.HEAL_VIGOR -> Icons.Rounded.Favorite
+    PowerTool.PURE_SPRING -> Icons.Rounded.Spa
+    PowerTool.HEAL_VIGOR -> Icons.Rounded.Favorite
     PowerTool.DROUGHT -> Icons.Rounded.Whatshot
     PowerTool.MONSOON_FLOOD -> Icons.Rounded.Flood
     PowerTool.LIGHTNING -> Icons.Rounded.Bolt
@@ -223,5 +250,5 @@ private fun powerIcon(tool: PowerTool): ImageVector = when (tool) {
     PowerTool.BOND_FRIENDSHIP -> Icons.Rounded.Handshake
     PowerTool.SPARK_DISPUTE -> Icons.Rounded.LocalFireDepartment
     PowerTool.GOLDEN_PEACE -> Icons.Rounded.VolunteerActivism
-    else -> Icons.Rounded.Spa
+    else -> Icons.Rounded.AutoFixHigh
 }

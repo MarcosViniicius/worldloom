@@ -2,6 +2,7 @@ package com.milmargens.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -10,7 +11,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -19,18 +19,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.milmargens.sim.*
+import com.milmargens.ui.theme.CinzelDisplayFamily
 import com.milmargens.ui.theme.LocalAppLanguage
 import com.milmargens.ui.theme.MilTheme
 import com.milmargens.ui.theme.tr
 
+/**
+ * Refined Atlas Citizen Inspector Card with brass tunic medallion, 3 visual VitalBarRows
+ * (no cryptic abbreviations), and clear icon-labeled quick actions.
+ */
 @Composable
 fun ResidentInspectorCard(
     resident: Resident,
@@ -47,118 +50,189 @@ fun ResidentInspectorCard(
     val c = MilTheme.colors
     val lang = LocalAppLanguage.current
 
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = c.superficie.copy(alpha = 0.96f),
-        border = BorderStroke(1.2.dp, c.acao),
-        shadowElevation = 6.dp,
+    AtlasPanel(
+        cornerRadius = 16.dp,
+        drawCorners = false,
+        accentBorder = c.latao,
         modifier = modifier
             .fillMaxWidth()
             .widthIn(max = 460.dp)
             .padding(horizontal = 8.dp)
             .testTag("resident_inspector_card")
     ) {
-        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(Color(resident.outfitHex))
+                    .border(2.dp, c.latao, CircleShape),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(Color(resident.outfitHex)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = resident.name.take(1),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color.White
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = if (resident.title.isNotBlank()) "${resident.name} · ${resident.title}" else resident.name,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = c.tinta,
-                            maxLines = 1
-                        )
-                        Text("· ${resident.age}${tr(lang, "a", "y")} · ${tr(lang, resident.masteryRankPt(), resident.masteryRankEn())}", style = MaterialTheme.typography.labelSmall, color = c.ouro, fontWeight = FontWeight.SemiBold)
-                    }
-                    Text(
-                        text = "${tr(lang, resident.statusPt, resident.statusEn)} · Int ${resident.intelligence} · ${tr(lang, "Inv", "Inv")} ${resident.inventionsCount} · ${tr(lang, "Laços", "Bonds")} ${resident.bonds.size}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = c.tintaSecundaria,
-                        maxLines = 1
-                    )
-                    Text(
-                        text = "${tr(lang, resident.vocation.namePt, resident.vocation.nameEn)} · ${tr(lang, "Com", "Food")} ${resident.food}% · ${tr(lang, "Saú", "Hlth")} ${resident.health}% · ${tr(lang, "Hum", "Mood")} ${resident.mood}%",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = c.tintaMuted,
-                        maxLines = 1
-                    )
-                }
-                IconButton(onClick = { onAction("favorite") }, modifier = Modifier.testTag("resident_favorite_btn")) {
-                    Icon(
-                        if (resident.favorited) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                        contentDescription = tr(lang, "Favoritar", "Favorite"),
-                        tint = c.ouro
-                    )
-                }
-                IconButton(onClick = onClose) {
-                    Icon(Icons.Rounded.Close, contentDescription = tr(lang, "Fechar", "Close"), tint = c.tintaSecundaria)
-                }
+                Text(
+                    text = resident.name.take(1).uppercase(),
+                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = CinzelDisplayFamily),
+                    color = Color(0xFFFFFBF2)
+                )
             }
 
-            // 1-Tap Quick Action Pills (Single compact scrollable strip)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                FilledTonalButton(onClick = onFollow, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), modifier = Modifier.testTag("resident_follow_btn")) {
-                    Text(if (isFollowing) tr(lang, "Seguindo ✓", "Following ✓") else tr(lang, "Seguir", "Follow"), style = MaterialTheme.typography.labelSmall)
-                }
-                FilledTonalButton(onClick = onDirectOrder, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), modifier = Modifier.testTag("resident_direct_order_btn")) {
-                    Text(tr(lang, "Enviar Mapa", "Map Order"), style = MaterialTheme.typography.labelSmall)
-                }
-                FilledTonalButton(onClick = { onAction("inspire") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), modifier = Modifier.testTag("resident_inspire_btn")) {
-                    Text(tr(lang, "Inspirar", "Inspire"), style = MaterialTheme.typography.labelSmall)
-                }
-                FilledTonalButton(onClick = { onAction("heal") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), modifier = Modifier.testTag("resident_heal_btn")) {
-                    Text(tr(lang, "Curar", "Heal"), style = MaterialTheme.typography.labelSmall)
-                }
-                FilledTonalButton(onClick = { onAction("grant") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), modifier = Modifier.testTag("resident_grant_btn")) {
-                    Text(tr(lang, "Doar $", "Grant $"), style = MaterialTheme.typography.labelSmall)
-                }
-                OutlinedButton(onClick = onEditResident, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), modifier = Modifier.testTag("resident_edit_btn")) {
-                    Text(tr(lang, "Editar & Laços", "Edit & Bonds"), style = MaterialTheme.typography.labelSmall)
-                }
-                OutlinedButton(onClick = onOpenDynastyTree, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
-                    Text("${tr(lang, "Árvore", "Tree")} (${household?.name?.substringAfter("Casa ") ?: ""})", style = MaterialTheme.typography.labelSmall)
-                }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = if (resident.title.isNotBlank()) "${resident.name} · ${resident.title}" else resident.name,
+                    style = MaterialTheme.typography.titleSmall.copy(fontFamily = CinzelDisplayFamily, fontWeight = FontWeight.Bold),
+                    color = c.tinta,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${resident.age}${tr(lang, "a", "y")} · ${tr(lang, resident.masteryRankPt(), resident.masteryRankEn())} ${tr(lang, resident.vocation.namePt, resident.vocation.nameEn)} · ${tr(lang, resident.statusPt, resident.statusEn)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = c.tintaSecundaria,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
+
+            IconButton(onClick = { onAction("favorite") }, modifier = Modifier.testTag("resident_favorite_btn")) {
+                Icon(
+                    if (resident.favorited) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                    contentDescription = tr(lang, "Favoritar", "Favorite"),
+                    tint = c.latao
+                )
+            }
+            IconButton(onClick = onClose) {
+                Icon(Icons.Rounded.Close, contentDescription = tr(lang, "Fechar", "Close"), tint = c.tintaSecundaria)
+            }
+        }
+
+        // 3 clear labeled vital bars (Food, Health, Mood)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            VitalBarRow(
+                icon = Icons.Rounded.BakeryDining,
+                label = tr(lang, "Comida", "Food"),
+                percent = resident.food,
+                barColor = c.sucesso,
+                modifier = Modifier.weight(1f)
+            )
+            VitalBarRow(
+                icon = Icons.Rounded.Favorite,
+                label = tr(lang, "Saúde", "Health"),
+                percent = resident.health,
+                barColor = c.acao,
+                modifier = Modifier.weight(1f)
+            )
+            VitalBarRow(
+                icon = Icons.Rounded.SentimentSatisfied,
+                label = tr(lang, "Humor", "Mood"),
+                percent = resident.mood,
+                barColor = c.ouro,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        // Icon-driven tactile action strip
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            InspectorActionPill(
+                icon = if (isFollowing) Icons.Rounded.GpsFixed else Icons.Rounded.MyLocation,
+                label = if (isFollowing) tr(lang, "Seguindo", "Following") else tr(lang, "Seguir", "Follow"),
+                accent = if (isFollowing) c.acao else c.tintaSecundaria,
+                active = isFollowing,
+                tag = "resident_follow_btn",
+                onClick = onFollow
+            )
+            InspectorActionPill(
+                icon = Icons.Rounded.PinDrop,
+                label = tr(lang, "Enviar", "Order"),
+                accent = c.acao,
+                tag = "resident_direct_order_btn",
+                onClick = onDirectOrder
+            )
+            InspectorActionPill(
+                icon = Icons.Rounded.AutoAwesome,
+                label = tr(lang, "Inspirar", "Inspire"),
+                accent = c.latao,
+                tag = "resident_inspire_btn",
+                onClick = { onAction("inspire") }
+            )
+            InspectorActionPill(
+                icon = Icons.Rounded.Healing,
+                label = tr(lang, "Curar", "Heal"),
+                accent = c.sucesso,
+                tag = "resident_heal_btn",
+                onClick = { onAction("heal") }
+            )
+            InspectorActionPill(
+                icon = Icons.Rounded.MonetizationOn,
+                label = tr(lang, "Doar", "Grant"),
+                accent = c.ouro,
+                tag = "resident_grant_btn",
+                onClick = { onAction("grant") }
+            )
+            InspectorActionPill(
+                icon = Icons.Rounded.Edit,
+                label = tr(lang, "Editar", "Edit"),
+                accent = c.tintaSecundaria,
+                tag = "resident_edit_btn",
+                onClick = onEditResident
+            )
+            InspectorActionPill(
+                icon = Icons.Rounded.AccountTree,
+                label = household?.name?.substringAfter("Casa ") ?: tr(lang, "Casa", "House"),
+                accent = c.latao,
+                tag = "resident_tree_btn",
+                onClick = onOpenDynastyTree
+            )
         }
     }
 }
 
 @Composable
-private fun MiniStatPill(label: String, value: String, color: Color, modifier: Modifier) {
+private fun InspectorActionPill(
+    icon: ImageVector,
+    label: String,
+    accent: Color,
+    active: Boolean = false,
+    tag: String,
+    onClick: () -> Unit
+) {
     val c = MilTheme.colors
-    Surface(shape = RoundedCornerShape(10.dp), color = c.rebaixo, modifier = modifier) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = if (active) c.acaoSuave else c.rebaixo,
+        border = BorderStroke(1.dp, if (active) accent else c.linha),
+        modifier = Modifier
+            .heightIn(min = 38.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .testTag(tag)
+    ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-            horizontalArrangement = Arrangement.SpaceBetween
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = c.tintaMuted)
-            Text(value, style = MaterialTheme.typography.labelSmall, color = color, fontWeight = FontWeight.Bold)
+            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(14.dp))
+            Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = c.tinta)
         }
     }
 }
 
+/**
+ * Ledger-style Atlas Chronicle, Citizens & Inventions Drawer with compact header actions
+ * that free nearly double the vertical reading area in portrait!
+ */
 @Composable
 fun ChronicleSheet(
     world: WorldSnapshot,
@@ -173,76 +247,91 @@ fun ChronicleSheet(
 ) {
     val c = MilTheme.colors
     val lang = LocalAppLanguage.current
-    var tab by remember { mutableIntStateOf(0) } // 0=Crônica, 1=Moradores, 2=Invenções
+    var tab by remember { mutableIntStateOf(0) } // 0=Crônica, 1=Povo, 2=Invenções
 
-    Surface(
-        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 18.dp, bottomEnd = 18.dp),
-        color = c.superficie.copy(alpha = 0.96f),
-        border = BorderStroke(1.dp, c.linha),
-        shadowElevation = 8.dp,
+    val tabItems = remember(lang, world.chronicle.size, world.residents.size, world.inventions.size) {
+        listOf(
+            AtlasSegmentItem(0, "${tr(lang, "Crônica", "Log")} (${world.chronicle.size})", Icons.Rounded.HistoryEdu),
+            AtlasSegmentItem(1, "${tr(lang, "Povo", "People")} (${world.livingResidents().size})", Icons.Rounded.Groups),
+            AtlasSegmentItem(2, "${tr(lang, "Saber", "Tech")} (${world.inventions.size})", Icons.Rounded.Lightbulb)
+        )
+    }
+
+    AtlasPanel(
+        accentBorder = c.latao,
         modifier = modifier
             .fillMaxWidth()
             .testTag("chronicle_sheet")
     ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(tr(lang, "Crônica, Saber & Futuros", "Chronicle, Lore & Futures"), style = MaterialTheme.typography.titleMedium, color = c.tinta)
-                    Text(
-                        text = "${tr(lang, "Saber", "Lore")}: ${world.knowledgePoints} · ${tr(lang, "Invenções", "Inventions")}: ${world.inventions.size}/${InventionCatalog.all.size}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = c.ouro
-                    )
+        // Header + Compact Tactical Action Medallions (Branch, A/B, +Family, Dynasty)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = tr(lang, "Crônica & Linhagens", "Chronicle & Lore"),
+                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = CinzelDisplayFamily),
+                    color = c.tinta,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${tr(lang, "Saber", "Lore")} ${world.knowledgePoints} · ${world.inventions.size}/${InventionCatalog.all.size}",
+                    style = MilTheme.mono(sizeSp = 10.5f, bold = true),
+                    color = c.latao
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                IconButton(onClick = onCreateBranch, modifier = Modifier.testTag("create_branch_button")) {
+                    Icon(Icons.Rounded.AccountTree, contentDescription = tr(lang, "Outro Futuro", "Branch Timeline"), tint = c.poder, modifier = Modifier.size(20.dp))
+                }
+                IconButton(onClick = onOpenComparator, modifier = Modifier.testTag("open_comparator_button")) {
+                    Icon(Icons.Rounded.CompareArrows, contentDescription = tr(lang, "Comparar A/B", "A/B Compare"), tint = c.acao, modifier = Modifier.size(20.dp))
+                }
+                IconButton(onClick = onOpenFamilyCreator, modifier = Modifier.testTag("open_family_creator_button")) {
+                    Icon(Icons.Rounded.GroupAdd, contentDescription = tr(lang, "Criar Família", "Create Family"), tint = c.latao, modifier = Modifier.size(20.dp))
+                }
+                IconButton(onClick = onOpenDynastyTree, modifier = Modifier.testTag("open_dynasty_tree_button")) {
+                    Icon(Icons.Rounded.Diversity3, contentDescription = tr(lang, "Árvore Genealógica", "Dynasty Tree"), tint = c.latao, modifier = Modifier.size(20.dp))
                 }
                 IconButton(onClick = onClose) {
                     Icon(Icons.Rounded.Close, contentDescription = tr(lang, "Fechar", "Close"), tint = c.tintaSecundaria)
                 }
             }
+        }
 
-            // Timeline Multiverse & Family Action Bar
-            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Button(
-                    onClick = onCreateBranch,
-                    colors = ButtonDefaults.buttonColors(containerColor = c.poder, contentColor = c.acaoTexto),
-                    modifier = Modifier.testTag("create_branch_button")
-                ) {
-                    Icon(Icons.Rounded.AccountTree, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(tr(lang, "Outro Futuro", "Branch"), style = MaterialTheme.typography.labelMedium)
-                }
-                FilledTonalButton(onClick = onOpenComparator, modifier = Modifier.testTag("open_comparator_button")) {
-                    Text(tr(lang, "Comparar A/B", "A/B Compare"))
-                }
-                FilledTonalButton(onClick = onOpenFamilyCreator, modifier = Modifier.testTag("open_family_creator_button")) {
-                    Text(tr(lang, "+ Família", "+ Family"))
-                }
-                FilledTonalButton(onClick = onOpenDynastyTree, modifier = Modifier.testTag("open_dynasty_tree_button")) {
-                    Text(tr(lang, "Árvore", "Dynasty"))
-                }
-            }
+        AtlasSegmentedBar(
+            items = tabItems,
+            selected = tab,
+            onSelect = { tab = it },
+            accentColor = c.latao,
+            scrollable = false
+        )
 
-            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(selected = tab == 0, onClick = { tab = 0 }, label = { Text(tr(lang, "Eventos (${world.chronicle.size})", "Events (${world.chronicle.size})")) })
-                FilterChip(selected = tab == 1, onClick = { tab = 1 }, label = { Text(tr(lang, "Povo (${world.livingResidents().size})", "People (${world.livingResidents().size})")) })
-                FilterChip(selected = tab == 2, onClick = { tab = 2 }, label = { Text(tr(lang, "Invenções (${world.inventions.size})", "Tech (${world.inventions.size})")) })
-            }
-
-            when (tab) {
-                0 -> LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
-                    items(world.chronicle, key = { it.id }) { entry ->
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = c.superficieElevada,
-                            border = BorderStroke(1.dp, c.linha),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onJumpToCell(entry.focusX, entry.focusY) }
+        when (tab) {
+            0 -> LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
+                items(world.chronicle, key = { it.id }) { entry ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = c.superficieElevada,
+                        border = BorderStroke(1.dp, c.linha),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onJumpToCell(entry.focusX, entry.focusY) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = "${tr(lang, "Dia", "Day")} ${entry.day} · ${tr(lang, entry.season.namePt, entry.season.nameEn)} · Era ${entry.era}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = c.acao
+                                    text = "ERA ${romanEra(entry.era)} · ${tr(lang, "DIA", "DAY")} ${entry.day} · ${tr(lang, entry.season.namePt, entry.season.nameEn).uppercase()}",
+                                    style = MilTheme.mono(sizeSp = 9.5f, bold = true),
+                                    color = c.latao
                                 )
                                 Text(
                                     text = tr(lang, entry.textPt, entry.textEn),
@@ -250,66 +339,90 @@ fun ChronicleSheet(
                                     color = c.tinta
                                 )
                             }
+                            Icon(Icons.Rounded.Place, contentDescription = null, tint = c.acao.copy(alpha = 0.7f), modifier = Modifier.size(16.dp))
                         }
                     }
                 }
-                1 -> LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
-                    items(world.livingResidents(), key = { it.id }) { r ->
-                        val hh = world.households.find { it.id == r.householdId }
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = c.superficieElevada,
-                            border = BorderStroke(1.dp, if (r.favorited) c.ouro else c.linha),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onSelectResident(r.id) }
+            }
+
+            1 -> LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
+                items(world.livingResidents(), key = { it.id }) { r ->
+                    val hh = world.households.find { it.id == r.householdId }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = c.superficieElevada,
+                        border = BorderStroke(1.dp, if (r.favorited) c.latao else c.linha),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelectResident(r.id) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(r.outfitHex))
+                                    .border(1.5.dp, if (r.favorited) c.latao else c.lataoFilete, CircleShape),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("${r.name} (${r.age}${tr(lang, "a", "y")})", style = MaterialTheme.typography.titleSmall, color = c.tinta)
-                                    Text("${tr(lang, r.masteryRankPt(), r.masteryRankEn())} ${tr(lang, r.vocation.namePt, r.vocation.nameEn)} · Int ${r.intelligence} · ${hh?.name ?: ""}", style = MaterialTheme.typography.bodySmall, color = c.tintaMuted)
-                                    Text(tr(lang, r.statusPt, r.statusEn), style = MaterialTheme.typography.labelSmall, color = c.acao, maxLines = 1)
-                                }
-                                Text("${r.mood}%", style = MaterialTheme.typography.labelLarge, color = c.acao)
+                                Text(r.name.take(1).uppercase(), style = MaterialTheme.typography.labelLarge, color = Color(0xFFFFFBF2))
                             }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("${r.name} (${r.age}${tr(lang, "a", "y")})", style = MaterialTheme.typography.titleSmall, color = c.tinta)
+                                    if (r.favorited) Icon(Icons.Rounded.Star, contentDescription = null, tint = c.latao, modifier = Modifier.size(13.dp))
+                                }
+                                Text(
+                                    text = "${tr(lang, r.masteryRankPt(), r.masteryRankEn())} ${tr(lang, r.vocation.namePt, r.vocation.nameEn)} · ${hh?.name ?: ""}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = c.tintaMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(tr(lang, r.statusPt, r.statusEn), style = MaterialTheme.typography.labelSmall, color = c.acao, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Text("${r.mood}%", style = MilTheme.mono(sizeSp = 12f, bold = true), color = if (r.mood < 40) c.erro else c.acao)
                         }
                     }
                 }
-                else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
-                    items(InventionCatalog.all, key = { it.id }) { inv ->
-                        val rec = world.inventions.find { it.inventionId == inv.id }
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (rec != null) c.ouroSuave else c.rebaixo.copy(alpha = 0.7f),
-                            border = BorderStroke(1.dp, if (rec != null) c.ouro else c.linha),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(
-                                        text = "${if (rec != null) "★ " else ""}Era ${inv.era} · ${tr(lang, inv.namePt, inv.nameEn)}",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = if (rec != null) c.tinta else c.tintaMuted
-                                    )
-                                    Text(
-                                        text = tr(lang, inv.vocation.namePt, inv.vocation.nameEn),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = c.acao
-                                    )
-                                }
-                                Text(tr(lang, inv.effectPt, inv.effectEn), style = MaterialTheme.typography.bodySmall, color = c.tintaSecundaria)
-                                if (rec != null) {
-                                    Text(
-                                        text = "${tr(lang, "Descoberto por", "Invented by")} ${rec.inventorName} (${tr(lang, "Dia", "Day")} ${rec.dayDiscovered})",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = c.ouro,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
+            }
+
+            else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
+                items(InventionCatalog.all, key = { it.id }) { inv ->
+                    val rec = world.inventions.find { it.inventionId == inv.id }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (rec != null) c.ouroSuave else c.rebaixo.copy(alpha = 0.72f),
+                        border = BorderStroke(1.dp, if (rec != null) c.latao else c.linha),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "${if (rec != null) "✦ " else ""}Era ${romanEra(inv.era)} · ${tr(lang, inv.namePt, inv.nameEn)}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (rec != null) c.tinta else c.tintaMuted,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = tr(lang, inv.vocation.namePt, inv.vocation.nameEn),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = c.acao
+                                )
+                            }
+                            Text(tr(lang, inv.effectPt, inv.effectEn), style = MaterialTheme.typography.bodySmall, color = c.tintaSecundaria)
+                            if (rec != null) {
+                                Text(
+                                    text = "${tr(lang, "Descoberto por", "Invented by")} ${rec.inventorName} (${tr(lang, "Dia", "Day")} ${rec.dayDiscovered})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = c.latao,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
                     }
@@ -319,6 +432,9 @@ fun ChronicleSheet(
     }
 }
 
+/**
+ * Parchment Plaza Audience Decree (replaces generic Material AlertDialog).
+ */
 @Composable
 fun AudienceDialog(
     audience: AudienceEvent,
@@ -327,40 +443,54 @@ fun AudienceDialog(
 ) {
     val c = MilTheme.colors
     val lang = LocalAppLanguage.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = c.superficie,
-        title = {
-            Column {
-                Text("${audience.speakerName} · ${tr(lang, audience.speakerRolePt, audience.speakerRoleEn)}", style = MaterialTheme.typography.labelMedium, color = c.ouro)
-                Text(tr(lang, audience.titlePt, audience.titleEn), style = MaterialTheme.typography.titleLarge, color = c.tinta)
-            }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(tr(lang, audience.descPt, audience.descEn), style = MaterialTheme.typography.bodyMedium, color = c.tintaSecundaria)
-                audience.options.forEach { opt ->
-                    Surface(
-                        onClick = { onResolve(opt.id) },
-                        shape = RoundedCornerShape(14.dp),
-                        color = c.superficieElevada,
-                        border = BorderStroke(1.dp, c.acao),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Text(tr(lang, opt.labelPt, opt.labelEn), style = MaterialTheme.typography.titleSmall, color = c.acao)
-                            Text(tr(lang, opt.effectPt, opt.effectEn), style = MaterialTheme.typography.bodySmall, color = c.tintaMuted)
+    AtlasDialogFrame(
+        title = tr(lang, audience.titlePt, audience.titleEn),
+        subtitle = "${audience.speakerName} · ${tr(lang, audience.speakerRolePt, audience.speakerRoleEn)}",
+        headerIcon = Icons.Rounded.Gavel,
+        accentColor = c.latao,
+        onDismiss = onDismiss,
+        widthFraction = 0.92f,
+        heightFraction = 0f,
+        maxWidth = 460.dp,
+        tag = "audience_dialog"
+    ) {
+        Text(
+            text = tr(lang, audience.descPt, audience.descEn),
+            style = MaterialTheme.typography.bodyMedium,
+            color = c.tintaSecundaria
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            audience.options.forEach { opt ->
+                Surface(
+                    onClick = { onResolve(opt.id) },
+                    shape = RoundedCornerShape(12.dp),
+                    color = c.superficieElevada,
+                    border = BorderStroke(1.2.dp, c.acao),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(tr(lang, opt.labelPt, opt.labelEn), style = MaterialTheme.typography.titleSmall, color = c.acao, modifier = Modifier.weight(1f))
+                            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = c.acao, modifier = Modifier.size(18.dp))
                         }
+                        Text(tr(lang, opt.effectPt, opt.effectEn), style = MaterialTheme.typography.bodySmall, color = c.tintaMuted)
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(tr(lang, "Decidir depois", "Decide later")) }
         }
-    )
+        TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) {
+            Text(tr(lang, "Decidir depois", "Decide later"), color = c.tintaSecundaria)
+        }
+    }
 }
 
+/**
+ * Hydrological Crisis Decree for the First Flood (F01) with clear consequence tags.
+ */
 @Composable
 fun FirstFloodDialog(
     onDecide: (String) -> Unit,
@@ -369,58 +499,64 @@ fun FirstFloodDialog(
 ) {
     val c = MilTheme.colors
     val lang = LocalAppLanguage.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = c.superficie,
-        icon = { Icon(Icons.Rounded.Water, contentDescription = null, tint = c.informacao) },
-        title = {
-            Text(tr(lang, "A Primeira Cheia · Faltam 4 porções/dia", "The First Flood · 4 portions/day short"), color = c.tinta)
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = tr(
-                        lang,
-                        "A horta baixa alagou por 6 dias (8 produzidas vs 12 de demanda). Livre: 12 · Reserva do celeiro: 24.",
-                        "The low garden flooded for 6 days (8 produced vs 12 needed). Free: 12 · Granary reserve: 24."
-                    ),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = c.tintaSecundaria
-                )
-                Button(
-                    onClick = { onDecide("open") },
-                    colors = ButtonDefaults.buttonColors(containerColor = c.acao, contentColor = c.acaoTexto),
-                    modifier = Modifier.fillMaxWidth().testTag("f01_open_reserve")
-                ) {
-                    Text(tr(lang, "Abrir reserva do celeiro", "Open granary reserve"))
-                }
-                OutlinedButton(
-                    onClick = { onDecide("closed") },
-                    border = BorderStroke(1.dp, c.linhaForte),
-                    modifier = Modifier.fillMaxWidth().testTag("f01_keep_closed")
-                ) {
-                    Text(tr(lang, "Manter reserva fechada", "Keep reserve closed"), color = c.tinta)
-                }
-                OutlinedButton(
-                    onClick = { onDecide("delegated") },
-                    border = BorderStroke(1.dp, c.ouro),
-                    modifier = Modifier.fillMaxWidth().testTag("f01_delegate")
-                ) {
-                    Text(tr(lang, "Delegar ao conselho", "Delegate to council"), color = c.ouro)
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onDismiss(); onInspectGarden() }, modifier = Modifier.testTag("f01_inspect_garden")) {
-                Text(tr(lang, "Ver horta alagada", "Inspect garden"), color = c.informacao)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(tr(lang, "Depois", "Later")) }
+    AtlasDialogFrame(
+        title = tr(lang, "A Primeira Cheia", "The First Flood"),
+        subtitle = tr(lang, "Déficit de 4 porções/dia na horta baixa", "4 portions/day deficit at the low garden"),
+        headerIcon = Icons.Rounded.Water,
+        accentColor = c.informacao,
+        onDismiss = onDismiss,
+        widthFraction = 0.92f,
+        heightFraction = 0f,
+        maxWidth = 460.dp,
+        tag = "first_flood_dialog"
+    ) {
+        Text(
+            text = tr(
+                lang,
+                "A horta baixa alagou por 6 dias (8 produzidas vs 12 necessárias). O celeiro guarda 24 porções de reserva.",
+                "The low garden flooded for 6 days (8 produced vs 12 needed). The granary holds 24 reserve portions."
+            ),
+            style = MaterialTheme.typography.bodyMedium,
+            color = c.tintaSecundaria
+        )
+        BrassRibbonButton(
+            text = tr(lang, "Abrir reserva do celeiro", "Open granary reserve"),
+            subtitle = tr(lang, "▲ Garante refeições · Protege confiança", "▲ Feeds citizens · Protects trust"),
+            onClick = { onDecide("open") },
+            modifier = Modifier.fillMaxWidth().testTag("f01_open_reserve")
+        )
+        OutlinedButton(
+            onClick = { onDecide("closed") },
+            border = BorderStroke(1.dp, c.linhaForte),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("f01_keep_closed")
+        ) {
+            Text(tr(lang, "Manter reserva fechada", "Keep reserve closed"), color = c.tinta)
         }
-    )
+        OutlinedButton(
+            onClick = { onDecide("delegated") },
+            border = BorderStroke(1.dp, c.latao),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("f01_delegate")
+        ) {
+            Text(tr(lang, "Delegar decisão ao conselho", "Delegate decision to council"), color = c.latao)
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(onClick = { onDismiss(); onInspectGarden() }, modifier = Modifier.testTag("f01_inspect_garden")) {
+                Icon(Icons.Rounded.Place, contentDescription = null, tint = c.informacao, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(tr(lang, "Ver horta no mapa", "Inspect garden"), color = c.informacao)
+            }
+            TextButton(onClick = onDismiss) {
+                Text(tr(lang, "Depois", "Later"), color = c.tintaSecundaria)
+            }
+        }
+    }
 }
 
+/**
+ * Cartographic Compass Goal Decree.
+ */
 @Composable
 fun GoalTipDialog(
     goal: GuidedGoal,
@@ -429,561 +565,32 @@ fun GoalTipDialog(
 ) {
     val c = MilTheme.colors
     val lang = LocalAppLanguage.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = c.superficie,
-        icon = { Icon(Icons.Rounded.Explore, contentDescription = null, tint = c.acao) },
-        title = {
-            Text("${tr(lang, "Objetivo", "Goal")} ${goal.step}: ${tr(lang, goal.titlePt, goal.titleEn)}", color = c.tinta)
-        },
-        text = {
-            Text(tr(lang, goal.hintPt, goal.hintEn), style = MaterialTheme.typography.bodyMedium, color = c.tintaSecundaria)
-        },
-        confirmButton = {
-            Button(
-                onClick = { onDismiss(); onGoToTab(goal.suggestedTab) },
-                colors = ButtonDefaults.buttonColors(containerColor = c.acao, contentColor = c.acaoTexto)
+    AtlasDialogFrame(
+        title = tr(lang, goal.titlePt, goal.titleEn),
+        subtitle = "${tr(lang, "Etapa", "Milestone")} ${romanEra(goal.step)}",
+        headerIcon = Icons.Rounded.Explore,
+        accentColor = c.acao,
+        onDismiss = onDismiss,
+        widthFraction = 0.88f,
+        heightFraction = 0f,
+        maxWidth = 420.dp,
+        tag = "goal_tip_dialog"
+    ) {
+        Text(tr(lang, goal.hintPt, goal.hintEn), style = MaterialTheme.typography.bodyMedium, color = c.tintaSecundaria)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = onDismiss,
+                border = BorderStroke(1.dp, c.linhaForte),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
             ) {
-                Text(tr(lang, "Ir agora", "Go now"))
+                Text(tr(lang, "Fechar", "Close"), color = c.tinta)
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(tr(lang, "Fechar", "Close")) }
-        }
-    )
-}
-
-@Composable
-fun DynastyTreeDialog(world: WorldSnapshot, onSelectResident: (Int) -> Unit, onDismiss: () -> Unit) {
-    val c = MilTheme.colors
-    val lang = LocalAppLanguage.current
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = c.superficie,
-            border = BorderStroke(1.dp, c.linha),
-            modifier = Modifier.fillMaxWidth(0.92f).fillMaxHeight(0.78f).widthIn(max = 520.dp)
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr(lang, "Árvore Genealógica & Lares", "Dynasty Tree & Households"), style = MaterialTheme.typography.titleLarge, color = c.tinta)
-                    IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "Close") }
-                }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
-                    items(world.households, key = { it.id }) { hh ->
-                        val members = world.residents.filter { it.householdId == hh.id }
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = c.superficieElevada,
-                            border = BorderStroke(1.dp, c.linha),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("${hh.name} · Nv.${hh.houseLevel}", style = MaterialTheme.typography.titleSmall, color = c.acao)
-                                    Text("$${hh.coins}", style = MaterialTheme.typography.labelLarge, color = c.ouro)
-                                }
-                                members.forEach { m ->
-                                    val parentName = m.parentId?.let { pid -> world.residents.find { it.id == pid }?.name }
-                                    val partnerName = m.partnerId?.let { pid -> world.residents.find { it.id == pid }?.name }
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .clickable { onSelectResident(m.id); onDismiss() }
-                                            .padding(vertical = 4.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Column {
-                                            Text(
-                                                text = "${if (!m.isAlive) "† " else ""}${m.name} (${m.age}${tr(lang, "a", "y")})",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = if (m.isAlive) c.tinta else c.tintaMuted
-                                            )
-                                            val ties = buildList {
-                                                if (partnerName != null) add("${tr(lang, "Parceiro(a)", "Partner")}: $partnerName")
-                                                if (parentName != null) add("${tr(lang, "Desc. de", "Child of")}: $parentName")
-                                            }.joinToString(" · ")
-                                            if (ties.isNotEmpty()) {
-                                                Text(ties, style = MaterialTheme.typography.labelSmall, color = c.tintaMuted)
-                                            }
-                                        }
-                                        Text(tr(lang, m.masteryRankPt(), m.masteryRankEn()), style = MaterialTheme.typography.labelSmall, color = c.ouro)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun BranchComparatorDialog(
-    branches: List<BranchComparisonSummary>,
-    onLoadBranch: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val c = MilTheme.colors
-    val lang = LocalAppLanguage.current
-    var leftIdx by remember(branches) { mutableIntStateOf(0) }
-    var rightIdx by remember(branches) { mutableIntStateOf(if (branches.size > 1) 1 else 0) }
-
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = c.superficie,
-            border = BorderStroke(1.dp, c.linha),
-            modifier = Modifier.fillMaxWidth(0.95f).fillMaxHeight(0.84f).widthIn(max = 580.dp)
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr(lang, "Comparador A/B de Futuros", "A/B Futures Comparator"), style = MaterialTheme.typography.titleLarge, color = c.tinta)
-                    IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "Close") }
-                }
-                if (branches.isEmpty()) {
-                    Text(tr(lang, "Use 'Outro Futuro' na Crônica para ramificar e comparar duas linhas do tempo lado a lado.", "Use 'Branch' in Chronicle to fork and compare two timelines side by side."), style = MaterialTheme.typography.bodyMedium, color = c.tintaSecundaria)
-                } else {
-                    if (branches.size >= 2) {
-                        val a = branches[leftIdx.coerceIn(branches.indices)]
-                        val b = branches[rightIdx.coerceIn(branches.indices)]
-                        // Side-by-Side A vs B Comparison Card
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = c.superficieElevada,
-                            border = BorderStroke(1.2.dp, c.acao),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("A: ${a.label}", style = MaterialTheme.typography.labelLarge, color = c.acao, modifier = Modifier.weight(1f), maxLines = 1)
-                                    Text("B: ${b.label}", style = MaterialTheme.typography.labelLarge, color = c.ouro, modifier = Modifier.weight(1f), maxLines = 1)
-                                }
-                                CompareMetricRow(tr(lang, "Era / Dia", "Era / Day"), "E${a.era} · D${a.currentDay}", "E${b.era} · D${b.currentDay}")
-                                CompareMetricRow(tr(lang, "População", "Population"), "${a.population}", "${b.population}")
-                                CompareMetricRow(tr(lang, "Cofre / Imp.", "Coins / Tax"), "$${a.treasury} (${a.craftTaxRate}%)", "$${b.treasury} (${b.craftTaxRate}%)")
-                                CompareMetricRow(tr(lang, "Conf. / Humor", "Trust / Mood"), "${a.trust}% / ${a.avgMood}%", "${b.trust}% / ${b.avgMood}%")
-                                CompareMetricRow(tr(lang, "Invenções", "Inventions"), "${a.inventionsCount}", "${b.inventionsCount}")
-                                CompareMetricRow(tr(lang, "Sobr. / Mon.", "Est. / Mon."), "${a.sobradoCount} / ${a.monumentCount}", "${b.sobradoCount} / ${b.monumentCount}")
-                                HorizontalDivider(color = c.linha)
-                                Text(
-                                    text = "${tr(lang, "Destino de", "Fate of")} ${a.featuredResidentName}:",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = c.tintaMuted
-                                )
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("A: ${tr(lang, a.featuredResidentFatePt, a.featuredResidentFateEn)}", style = MaterialTheme.typography.labelSmall, color = c.acao, modifier = Modifier.weight(1f))
-                                    Text("B: ${tr(lang, b.featuredResidentFatePt, b.featuredResidentFateEn)}", style = MaterialTheme.typography.labelSmall, color = c.ouro, modifier = Modifier.weight(1f))
-                                }
-                            }
-                        }
-                    }
-
-                    Text(tr(lang, "Linhas do Tempo Salvas (toque A / B ou Abrir)", "Saved Timelines (pick A / B or Open)"), style = MaterialTheme.typography.labelMedium, color = c.tintaMuted)
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
-                        items(branches.indices.toList(), key = { branches[it].id }) { idx ->
-                            val b = branches[idx]
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = c.superficieElevada,
-                                border = BorderStroke(1.dp, if (idx == leftIdx) c.acao else if (idx == rightIdx) c.ouro else c.linha),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                        Text(b.label, style = MaterialTheme.typography.titleSmall, color = c.tinta, modifier = Modifier.weight(1f))
-                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            if (branches.size >= 2) {
-                                                FilterChip(selected = idx == leftIdx, onClick = { leftIdx = idx }, label = { Text("A", style = MaterialTheme.typography.labelSmall) })
-                                                FilterChip(selected = idx == rightIdx, onClick = { rightIdx = idx }, label = { Text("B", style = MaterialTheme.typography.labelSmall) })
-                                            }
-                                            TextButton(onClick = { onLoadBranch(b.id); onDismiss() }) {
-                                                Text(tr(lang, "Abrir", "Open"), color = c.acao)
-                                            }
-                                        }
-                                    }
-                                    Text(
-                                        text = "Era ${b.era} · D${b.currentDay} · ${b.population} ${tr(lang, "hab", "pop")} · $${b.treasury} · ${tr(lang, "Inv", "Tech")} ${b.inventionsCount} · ${tr(lang, "Conf.", "Trust")} ${b.trust}%",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = c.tintaSecundaria
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CompareMetricRow(label: String, aVal: String, bVal: String) {
-    val c = MilTheme.colors
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = c.tintaMuted, modifier = Modifier.weight(0.95f))
-        Text(aVal, style = MaterialTheme.typography.labelMedium, color = c.tinta, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-        Text(bVal, style = MaterialTheme.typography.labelMedium, color = c.tinta, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-    }
-}
-
-@Composable
-fun StoriesPickerDialog(onSelectStory: (String) -> Unit, onDismiss: () -> Unit) {
-    val c = MilTheme.colors
-    val lang = LocalAppLanguage.current
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = c.superficie,
-            border = BorderStroke(1.dp, c.linha),
-            modifier = Modifier.fillMaxWidth(0.94f).fillMaxHeight(0.82f).widthIn(max = 560.dp)
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr(lang, "5 Histórias de Lançamento", "5 Launch Stories"), style = MaterialTheme.typography.titleLarge, color = c.tinta)
-                    IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "Close") }
-                }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
-                    items(LaunchStoryCatalog.stories, key = { it.id }) { story ->
-                        Surface(
-                            onClick = { onSelectStory(story.id) },
-                            shape = RoundedCornerShape(16.dp),
-                            color = c.superficieElevada,
-                            border = BorderStroke(1.dp, c.linha),
-                            modifier = Modifier.fillMaxWidth().testTag("story_${story.id}")
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(tr(lang, story.titlePt, story.titleEn), style = MaterialTheme.typography.titleMedium, color = c.acao)
-                                Text(tr(lang, story.subtitlePt, story.subtitleEn), style = MaterialTheme.typography.bodySmall, color = c.tinta)
-                                Text("${tr(lang, "Meta", "Goal")}: ${tr(lang, story.goalPt, story.goalEn)}", style = MaterialTheme.typography.labelSmall, color = c.ouro)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun CodexDialog(unlockedIds: Set<String>, onDismiss: () -> Unit) {
-    val c = MilTheme.colors
-    val lang = LocalAppLanguage.current
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = c.superficie,
-            border = BorderStroke(1.dp, c.linha),
-            modifier = Modifier.fillMaxWidth(0.94f).fillMaxHeight(0.82f).widthIn(max = 560.dp)
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column {
-                        Text(tr(lang, "Códice das Margens", "Codex of the Banks"), style = MaterialTheme.typography.titleLarge, color = c.tinta)
-                        Text("${unlockedIds.size} / ${CodexCatalog.entries.size} ${tr(lang, "descobertas permanentes", "permanent discoveries")}", style = MaterialTheme.typography.bodySmall, color = c.tintaMuted)
-                    }
-                    IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "Close") }
-                }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
-                    items(CodexCatalog.entries, key = { it.id }) { entry ->
-                        val found = unlockedIds.contains(entry.id)
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (found) c.ouroSuave else c.rebaixo.copy(alpha = 0.7f),
-                            border = BorderStroke(1.dp, if (found) c.ouro else c.linha),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Icon(
-                                    if (found) Icons.Rounded.Verified else Icons.Rounded.HelpOutline,
-                                    contentDescription = null,
-                                    tint = if (found) c.ouro else c.tintaMuted
-                                )
-                                Column {
-                                    Text(tr(lang, entry.titlePt, entry.titleEn), style = MaterialTheme.typography.titleSmall, color = c.tinta)
-                                    Text(tr(lang, entry.hintPt, entry.hintEn), style = MaterialTheme.typography.bodySmall, color = c.tintaSecundaria)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun SavedWorldsDialog(
-    worlds: List<SavedWorldSummary>,
-    onLoad: (String) -> Unit,
-    onDelete: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val c = MilTheme.colors
-    val lang = LocalAppLanguage.current
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = c.superficie,
-            border = BorderStroke(1.dp, c.linha),
-            modifier = Modifier.fillMaxWidth(0.94f).fillMaxHeight(0.78f).widthIn(max = 560.dp)
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr(lang, "Meus Mundos Salvos", "Saved Worlds"), style = MaterialTheme.typography.titleLarge, color = c.tinta)
-                    IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "Close") }
-                }
-                if (worlds.isEmpty()) {
-                    Text(tr(lang, "Nenhum mundo salvo ainda. Crie um novo mundo ou inicie uma História!", "No saved worlds yet. Create a new world or launch a Story!"), style = MaterialTheme.typography.bodyMedium, color = c.tintaSecundaria)
-                } else {
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
-                        items(worlds, key = { it.worldId }) { w ->
-                            Surface(
-                                onClick = { onLoad(w.worldId) },
-                                shape = RoundedCornerShape(14.dp),
-                                color = c.superficieElevada,
-                                border = BorderStroke(1.dp, c.linha),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text("${w.worldName} · ${w.cityName}", style = MaterialTheme.typography.titleSmall, color = c.tinta)
-                                        Text("Era ${w.era} · ${tr(lang, "Dia", "Day")} ${w.day} · ${w.population} ${tr(lang, "hab", "pop")} · $${w.treasury}", style = MaterialTheme.typography.bodySmall, color = c.tintaMuted)
-                                    }
-                                    IconButton(onClick = { onDelete(w.worldId) }) {
-                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = tr(lang, "Apagar", "Delete"), tint = c.erro)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun SettingsDialog(
-    prefs: AppPreferences,
-    exportedJson: String?,
-    onUpdatePrefs: ((AppPreferences) -> AppPreferences) -> Unit,
-    onExportJson: () -> Unit,
-    onImportJson: (String) -> Boolean,
-    onDismiss: () -> Unit
-) {
-    val c = MilTheme.colors
-    val lang = LocalAppLanguage.current
-    val clipboard = LocalClipboardManager.current
-    var importText by remember { mutableStateOf("") }
-    var importError by remember { mutableStateOf(false) }
-    var copiedBanner by remember { mutableStateOf(false) }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = c.superficie,
-            border = BorderStroke(1.dp, c.linha),
-            modifier = Modifier
-                .fillMaxWidth(0.94f)
-                .widthIn(max = 520.dp)
-                .fillMaxHeight(0.86f)
-                .testTag("settings_dialog")
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        tr(lang, "Opções & Acessibilidade", "Settings & Accessibility"),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = c.tinta
-                    )
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Rounded.Close, contentDescription = tr(lang, "Fechar", "Close"), tint = c.tintaSecundaria)
-                    }
-                }
-
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    SettingSwitch(tr(lang, "Tema Escuro", "Dark Theme"), prefs.darkTheme) {
-                        onUpdatePrefs { p -> p.copy(darkTheme = it) }
-                    }
-                    SettingSwitch(tr(lang, "Idioma Português (desligar = EN)", "Portuguese (off = EN)"), prefs.languagePt) {
-                        onUpdatePrefs { p -> p.copy(languagePt = it) }
-                    }
-                    SettingSwitch(tr(lang, "Áudio Procedural & Música Adaptativa", "Procedural Audio & Adaptive Music"), prefs.audioEnabled) {
-                        onUpdatePrefs { p -> p.copy(audioEnabled = it) }
-                    }
-                    if (prefs.audioEnabled) {
-                        VolumeSliderRow(tr(lang, "Música", "Music"), prefs.musicVolume) { v -> onUpdatePrefs { it.copy(musicVolume = v) } }
-                        VolumeSliderRow(tr(lang, "Ambiente", "Ambience"), prefs.ambienceVolume) { v -> onUpdatePrefs { it.copy(ambienceVolume = v) } }
-                        VolumeSliderRow(tr(lang, "Efeitos (SFX)", "SFX"), prefs.sfxVolume) { v -> onUpdatePrefs { it.copy(sfxVolume = v) } }
-                    }
-                    SettingSwitch(tr(lang, "Feedback Tátil (Háptica)", "Haptic Feedback"), prefs.hapticsEnabled) {
-                        onUpdatePrefs { p -> p.copy(hapticsEnabled = it) }
-                    }
-                    SettingSwitch(tr(lang, "Modo Canhoto na Horizontal", "Left-Handed Landscape Rail"), prefs.leftHandedLandscape) {
-                        onUpdatePrefs { p -> p.copy(leftHandedLandscape = it) }
-                    }
-                    SettingSwitch(tr(lang, "Reduzir Movimento (Acessibilidade)", "Reduce Motion (Accessibility)"), prefs.reduceMotion) {
-                        onUpdatePrefs { p -> p.copy(reduceMotion = it) }
-                    }
-
-                    Text(tr(lang, "Qualidade Gráfica 3D (OpenGL ES 3.0)", "3D Graphics Quality (OpenGL ES 3.0)"), style = MaterialTheme.typography.labelMedium, color = c.tinta)
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        GraphicsQuality.entries.forEach { q ->
-                            FilterChip(
-                                selected = prefs.graphicsQuality == q,
-                                onClick = { onUpdatePrefs { it.copy(graphicsQuality = q) } },
-                                label = { Text(tr(lang, q.namePt, q.nameEn)) }
-                            )
-                        }
-                    }
-
-                    Text(tr(lang, "Iluminação do Planeta 3D", "3D Globe Lighting"), style = MaterialTheme.typography.labelMedium, color = c.tinta)
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        LightMode.entries.forEach { lm ->
-                            FilterChip(
-                                selected = prefs.lightMode == lm,
-                                onClick = { onUpdatePrefs { it.copy(lightMode = lm) } },
-                                label = { Text(tr(lang, lm.namePt, lm.nameEn)) }
-                            )
-                        }
-                    }
-
-                    Text("${tr(lang, "Escala de Texto", "Text Scale")}: ${(prefs.textScale * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = c.tinta)
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        listOf(1.0f, 1.15f, 1.3f, 1.45f).forEach { sc ->
-                            FilterChip(
-                                selected = prefs.textScale == sc,
-                                onClick = { onUpdatePrefs { it.copy(textScale = sc) } },
-                                label = { Text("${(sc * 100).toInt()}%") }
-                            )
-                        }
-                    }
-
-                    HorizontalDivider(color = c.linha, modifier = Modifier.padding(vertical = 4.dp))
-                    Text(tr(lang, "Backup do Mundo (JSON)", "World Backup (JSON)"), style = MaterialTheme.typography.titleSmall, color = c.tinta)
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = { onExportJson(); copiedBanner = false },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(tr(lang, "Gerar JSON", "Export JSON"), style = MaterialTheme.typography.labelMedium)
-                        }
-                        if (exportedJson != null) {
-                            Button(
-                                onClick = {
-                                    clipboard.setText(AnnotatedString(exportedJson))
-                                    copiedBanner = true
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = c.ouro, contentColor = c.acaoTexto),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(
-                                    if (copiedBanner) tr(lang, "Copiado ✓", "Copied ✓") else tr(lang, "Copiar JSON", "Copy JSON"),
-                                    style = MaterialTheme.typography.labelMedium
-                                )
-                            }
-                        }
-                    }
-                    if (exportedJson != null) {
-                        OutlinedTextField(
-                            value = exportedJson.take(160) + "…",
-                            onValueChange = {},
-                            readOnly = true,
-                            label = { Text(tr(lang, "Backup pronto (${exportedJson.length} chars)", "Backup ready (${exportedJson.length} chars)")) },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    OutlinedTextField(
-                        value = importText,
-                        onValueChange = { importText = it; importError = false },
-                        label = { Text(tr(lang, "Colar JSON para restaurar mundo", "Paste JSON to import world")) },
-                        singleLine = true,
-                        isError = importError,
-                        supportingText = if (importError) {
-                            { Text(tr(lang, "JSON inválido ou incompatível.", "Invalid or incompatible JSON.")) }
-                        } else null,
-                        trailingIcon = {
-                            IconButton(onClick = { if (!onImportJson(importText)) importError = true }) {
-                                Icon(Icons.Rounded.DownloadDone, contentDescription = "Import", tint = c.acao)
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-
-                Button(
-                    onClick = onDismiss,
-                    colors = ButtonDefaults.buttonColors(containerColor = c.acao, contentColor = c.acaoTexto),
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                ) {
-                    Text(tr(lang, "Concluir", "Done"))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun VolumeSliderRow(label: String, value: Float, onChange: (Float) -> Unit) {
-    val c = MilTheme.colors
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = c.tintaSecundaria, modifier = Modifier.width(86.dp))
-        Slider(
-            value = value,
-            onValueChange = onChange,
-            valueRange = 0f..1f,
-            colors = SliderDefaults.colors(thumbColor = c.ouro, activeTrackColor = c.acao),
-            modifier = Modifier.weight(1f)
-        )
-        Text("${(value * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = c.tinta, modifier = Modifier.width(36.dp))
-    }
-}
-
-@Composable
-private fun SettingSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    val c = MilTheme.colors
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = c.superficieElevada,
-        border = BorderStroke(1.dp, c.linha),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(label, style = MaterialTheme.typography.bodyMedium, color = c.tinta, modifier = Modifier.weight(1f))
-            Switch(checked = checked, onCheckedChange = onChange)
+            BrassRibbonButton(
+                text = tr(lang, "Ir agora", "Go now"),
+                onClick = { onDismiss(); onGoToTab(goal.suggestedTab) },
+                modifier = Modifier.weight(1f)
+            )
         }
     }
 }

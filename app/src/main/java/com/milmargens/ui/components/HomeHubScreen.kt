@@ -2,10 +2,11 @@ package com.milmargens.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -15,21 +16,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
-import com.milmargens.R
-import com.milmargens.sim.CodexCatalog
-import com.milmargens.ui.theme.AppLanguage
+import androidx.compose.ui.unit.sp
+import com.milmargens.sim.GameMode
+import com.milmargens.ui.theme.CinzelDisplayFamily
 import com.milmargens.ui.theme.LocalAppLanguage
 import com.milmargens.ui.theme.MilTheme
 import com.milmargens.ui.theme.tr
 import com.milmargens.viewmodel.MilMargensUiState
 
+/**
+ * Integrated Live-3D Home Overlay floating directly over the rotating OpenGL ES 3.0 planet.
+ * Eliminates static cards, SaaS badges ("96x96"), and developer-spec footers in favor of
+ * an engraved Cartographic Crest, commanding Brass Ribbon CTA, and 4 airy floating medallions.
+ */
 @Composable
 fun HomeHubScreen(
     state: MilMargensUiState,
@@ -45,271 +50,180 @@ fun HomeHubScreen(
     val c = MilTheme.colors
     val lang = LocalAppLanguage.current
     val w = state.world
-    val previewPainter = if (LocalInspectionMode.current) {
-        painterResource(R.drawable.img_hero_diorama_1798571189664)
-    } else null
 
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(c.fundo)
-            .safeDrawingPadding()
-    ) {
+    val topScrim = Brush.verticalGradient(
+        0.0f to Color(0xCC0A151A),
+        0.55f to Color(0x660A151A),
+        1.0f to Color.Transparent
+    )
+    val bottomScrim = Brush.verticalGradient(
+        0.0f to Color.Transparent,
+        0.38f to Color(0x880A151A),
+        1.0f to Color(0xE6081115)
+    )
+    val leftLandscapeScrim = Brush.horizontalGradient(
+        0.0f to Color(0xE0081115),
+        0.65f to Color(0x990A151A),
+        1.0f to Color.Transparent
+    )
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isLandscape = maxWidth > maxHeight
+        val modeLabel = if (w.mode == GameMode.FREE_SANDBOX) tr(lang, "Livre", "Sandbox") else tr(lang, "Jornada", "Journey")
+        val continueSubtitle = "${tr(lang, "Era", "Era")} ${romanEra(w.era)} · ${tr(lang, "Dia", "Day")} ${w.day} · ${w.livingResidents().size} ${tr(lang, "hab", "pop")} · $modeLabel"
 
-        val topBar: @Composable () -> Unit = {
+        if (isLandscape) {
+            // Subtle side scrim on the left so the living 3D planet shines completely open on the right!
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .fillMaxHeight()
+                    .fillMaxWidth(0.56f)
+                    .background(leftLandscapeScrim)
+            )
+            // Top-right utility medallions
+            HomeUtilityCluster(
+                darkTheme = state.prefs.darkTheme,
+                onToggleLanguage = onToggleLanguage,
+                onToggleTheme = onToggleTheme,
+                onOpenSettings = onOpenSettings,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            )
+
+            // Left floating Atlas column
+            Column(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 16.dp)
+                    .fillMaxWidth(0.46f)
+                    .widthIn(max = 420.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalAlignment = Alignment.Start
+            ) {
+                AtlasTitleCrest(centered = false)
+
+                BrassRibbonButton(
+                    text = "${tr(lang, "Continuar", "Continue")} · ${w.cityName}",
+                    subtitle = continueSubtitle,
+                    icon = Icons.Rounded.PlayArrow,
+                    onClick = onContinueWorld,
+                    containerColor = c.acao,
+                    contentColor = Color(0xFFFFFBF2),
+                    borderColor = Color(0xFFD9A74A),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("home_play_button")
+                )
+
+                HomeMedallionRow(
+                    savedCount = state.savedWorlds.size,
+                    codexUnlocked = state.unlockedCodex.size,
+                    codexTotal = com.milmargens.sim.CodexCatalog.entries.size,
+                    onOpenGenerator = onOpenGenerator,
+                    onOpenStories = onOpenStories,
+                    onOpenSavedWorlds = onOpenSavedWorlds,
+                    onOpenCodex = onOpenCodex
+                )
+            }
+        } else {
+            // PORTRAIT: Top Crest + Open Center 3D Rotating Planet + Floating Bottom Atlas Ribbon
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(210.dp)
+                    .background(topScrim)
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(260.dp)
+                    .background(bottomScrim)
+            )
+
+            // Top bar: Language on left, Theme & Options on right
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = c.acaoSuave,
-                    border = BorderStroke(1.dp, c.acao.copy(alpha = 0.4f))
-                ) {
-                    Text(
-                        text = "v2.0 · ${tr(lang, "Mundo Vivo 96×96", "Living World 96×96")}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = c.acao,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                HomeUtilityMedallion(
+                    label = if (lang == com.milmargens.ui.theme.AppLanguage.PT_BR) "PT" else "EN",
+                    icon = Icons.Rounded.Translate,
+                    contentDesc = tr(lang, "Alternar idioma", "Switch language"),
+                    tag = "home_language_button",
+                    onClick = onToggleLanguage
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HomeUtilityMedallion(
+                        label = null,
+                        icon = if (state.prefs.darkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                        contentDesc = tr(lang, "Alternar tema", "Toggle theme"),
+                        tag = "home_theme_button",
+                        onClick = onToggleTheme
+                    )
+                    HomeUtilityMedallion(
+                        label = null,
+                        icon = Icons.Rounded.Tune,
+                        contentDesc = tr(lang, "Opções", "Settings"),
+                        tag = "home_settings_button",
+                        onClick = onOpenSettings
                     )
                 }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    FilledTonalButton(
-                        onClick = onToggleLanguage,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        modifier = Modifier.testTag("hub_lang_button")
-                    ) {
-                        Text(if (lang == AppLanguage.PT_BR) "PT-BR" else "EN", style = MaterialTheme.typography.labelLarge)
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = c.superficie,
-                        border = BorderStroke(1.dp, c.linha)
-                    ) {
-                        IconButton(onClick = onToggleTheme, modifier = Modifier.testTag("hub_theme_button")) {
-                            Icon(
-                                if (state.prefs.darkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                                contentDescription = tr(lang, "Alternar tema", "Toggle theme"),
-                                tint = c.ouro
-                            )
-                        }
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = c.superficie,
-                        border = BorderStroke(1.dp, c.linha)
-                    ) {
-                        IconButton(onClick = onOpenSettings, modifier = Modifier.testTag("hub_settings_button")) {
-                            Icon(Icons.Rounded.Tune, contentDescription = tr(lang, "Opções", "Settings"), tint = c.tintaSecundaria)
-                        }
-                    }
-                }
             }
-        }
 
-        val heroBanner: @Composable (Modifier) -> Unit = { mod ->
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = c.superficie,
-                border = BorderStroke(1.dp, c.linha),
-                shadowElevation = 6.dp,
-                modifier = mod
+            // Engraved Cartographic Crest below top utility row
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 60.dp, start = 20.dp, end = 20.dp)
             ) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    AsyncImage(
-                        model = R.drawable.img_hero_diorama_1798571189664,
-                        contentDescription = tr(lang, "Diorama ribeirinho de Mil Margens", "Mil Margens riverside diorama"),
-                        placeholder = previewPainter,
-                        error = previewPainter,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xBB102328))))
-                    )
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(text = "Mil Margens", style = MaterialTheme.typography.headlineLarge, color = Color(0xFFFFFBF0))
-                        Text(
-                            text = tr(
-                                lang,
-                                "Esculpa rios, governe impostos, inspire moradores e ramifique futuros.",
-                                "Sculpt rivers, govern taxes, inspire villagers and branch timelines."
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFE7EFEA)
-                        )
-                    }
-                }
+                AtlasTitleCrest(centered = true)
             }
-        }
 
-        val activeWorldCard: @Composable () -> Unit = {
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = c.superficie,
-                border = BorderStroke(1.5.dp, c.acao),
-                shadowElevation = 4.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = tr(lang, "MUNDO EM CURSO", "ACTIVE WORLD"),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = c.acao,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(text = "${w.worldName} · ${w.cityName}", style = MaterialTheme.typography.titleMedium, color = c.tinta)
-                            Text(
-                                text = "${tr(lang, w.eraNamePt(), w.eraNameEn())} · ${tr(lang, "Dia", "Day")} ${w.day} · ${w.livingResidents().size} ${tr(lang, "moradores", "residents")}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = c.tintaSecundaria
-                            )
-                        }
-                        Surface(shape = RoundedCornerShape(12.dp), color = c.ouroSuave) {
-                            Text(
-                                text = "$${w.treasury}",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = c.ouro,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-
-                    Button(
-                        onClick = onContinueWorld,
-                        colors = ButtonDefaults.buttonColors(containerColor = c.acao, contentColor = c.acaoTexto),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("hub_continue_button")
-                    ) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = tr(lang, "Jogar Mundo Vivo (96×96)", "Play Living World (96×96)"),
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                    }
-                }
-            }
-        }
-
-        val actionGrids: @Composable () -> Unit = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    HubActionTile(
-                        icon = Icons.Rounded.Public,
-                        title = tr(lang, "Novo Mundo", "New World"),
-                        subtitle = tr(lang, "Livre ou Jornada · 4 mapas", "Sandbox / Journey · 4 maps"),
-                        accent = c.poder,
-                        softBg = c.poderSuave,
-                        tag = "hub_new_world_button",
-                        onClick = onOpenGenerator,
-                        modifier = Modifier.weight(1f)
-                    )
-                    HubActionTile(
-                        icon = Icons.Rounded.AutoStories,
-                        title = tr(lang, "5 Histórias", "5 Stories"),
-                        subtitle = tr(lang, "F01 Cheia, Tarifa & Cobre", "F01 Flood, Tariff & Copper"),
-                        accent = c.ouro,
-                        softBg = c.ouroSuave,
-                        tag = "hub_stories_button",
-                        onClick = onOpenStories,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    HubActionTile(
-                        icon = Icons.Rounded.FolderCopy,
-                        title = tr(lang, "Meus Mundos", "My Worlds"),
-                        subtitle = "${state.savedWorlds.size} ${tr(lang, "salvos localmente", "saved locally")}",
-                        accent = c.informacao,
-                        softBg = c.rebaixo,
-                        tag = "hub_saved_worlds_button",
-                        onClick = onOpenSavedWorlds,
-                        modifier = Modifier.weight(1f)
-                    )
-                    HubActionTile(
-                        icon = Icons.Rounded.MenuBook,
-                        title = tr(lang, "Códice", "Codex"),
-                        subtitle = "${state.unlockedCodex.size} / ${CodexCatalog.entries.size} ${tr(lang, "selos", "seals")}",
-                        accent = c.acao,
-                        softBg = c.acaoSuave,
-                        tag = "hub_codex_button",
-                        onClick = onOpenCodex,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-        }
-
-        if (isLandscape) {
+            // Bottom floating CTA + 4 Cartographic Medallions
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 900.dp)
-                    .align(Alignment.TopCenter)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .widthIn(max = 460.dp)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 18.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                topBar()
-                Row(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    heroBanner(Modifier.weight(0.46f).fillMaxHeight())
-                    Column(
-                        modifier = Modifier
-                            .weight(0.54f)
-                            .fillMaxHeight()
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        activeWorldCard()
-                        actionGrids()
-                    }
-                }
-            }
-        } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 620.dp)
-                    .align(Alignment.TopCenter)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                topBar()
-                heroBanner(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
-                activeWorldCard()
-                actionGrids()
-                Text(
-                    text = tr(
-                        lang,
-                        "100% offline · Sem conta · Sem anúncios · Simulação determinística local",
-                        "100% offline · No account · No ads · Local deterministic simulation"
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = c.tintaMuted,
-                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp, bottom = 8.dp)
+                BrassRibbonButton(
+                    text = "${tr(lang, "Continuar", "Continue")} · ${w.cityName}",
+                    subtitle = continueSubtitle,
+                    icon = Icons.Rounded.PlayArrow,
+                    onClick = onContinueWorld,
+                    containerColor = c.acao,
+                    contentColor = Color(0xFFFFFBF2),
+                    borderColor = Color(0xFFD9A74A),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("home_play_button")
+                )
+
+                HomeMedallionRow(
+                    savedCount = state.savedWorlds.size,
+                    codexUnlocked = state.unlockedCodex.size,
+                    codexTotal = com.milmargens.sim.CodexCatalog.entries.size,
+                    onOpenGenerator = onOpenGenerator,
+                    onOpenStories = onOpenStories,
+                    onOpenSavedWorlds = onOpenSavedWorlds,
+                    onOpenCodex = onOpenCodex
                 )
             }
         }
@@ -317,42 +231,233 @@ fun HomeHubScreen(
 }
 
 @Composable
-private fun HubActionTile(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+private fun AtlasTitleCrest(centered: Boolean) {
+    val lang = LocalAppLanguage.current
+    val brassBright = Color(0xFFE6BD6B)
+    val ivoryInk = Color(0xFFFFF8E9)
+
+    Column(
+        horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                Icons.Rounded.Explore,
+                contentDescription = null,
+                tint = brassBright,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = tr(lang, "ATLAS CARTOGRÁFICO VIVO", "LIVING CARTOGRAPHIC ATLAS"),
+                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 2.2.sp, fontWeight = FontWeight.Bold),
+                color = brassBright
+            )
+        }
+        Text(
+            text = "MIL MARGENS",
+            style = MaterialTheme.typography.displayLarge.copy(
+                fontFamily = CinzelDisplayFamily,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 2.4.sp
+            ),
+            color = ivoryInk,
+            textAlign = if (centered) TextAlign.Center else TextAlign.Start
+        )
+        CompassDivider(
+            tint = brassBright,
+            modifier = Modifier.width(if (centered) 210.dp else 180.dp)
+        )
+        Text(
+            text = tr(
+                lang,
+                "Arraste o planeta para contemplar suas margens",
+                "Drag the globe to survey your shores"
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = ivoryInk.copy(alpha = 0.82f),
+            textAlign = if (centered) TextAlign.Center else TextAlign.Start
+        )
+    }
+}
+
+@Composable
+private fun HomeUtilityCluster(
+    darkTheme: Boolean,
+    onToggleLanguage: () -> Unit,
+    onToggleTheme: () -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val lang = LocalAppLanguage.current
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        HomeUtilityMedallion(
+            label = if (lang == com.milmargens.ui.theme.AppLanguage.PT_BR) "PT" else "EN",
+            icon = Icons.Rounded.Translate,
+            contentDesc = tr(lang, "Alternar idioma", "Switch language"),
+            tag = "home_language_button",
+            onClick = onToggleLanguage
+        )
+        HomeUtilityMedallion(
+            label = null,
+            icon = if (darkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+            contentDesc = tr(lang, "Alternar tema", "Toggle theme"),
+            tag = "home_theme_button",
+            onClick = onToggleTheme
+        )
+        HomeUtilityMedallion(
+            label = null,
+            icon = Icons.Rounded.Tune,
+            contentDesc = tr(lang, "Opções", "Settings"),
+            tag = "home_settings_button",
+            onClick = onOpenSettings
+        )
+    }
+}
+
+@Composable
+private fun HomeUtilityMedallion(
+    label: String?,
+    icon: ImageVector,
+    contentDesc: String,
+    tag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = Color(0xBF0E1B20),
+        border = BorderStroke(1.dp, Color(0xB3D9A74A)),
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .testTag(tag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = if (label != null) 12.dp else 10.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(icon, contentDescription = contentDesc, tint = Color(0xFFE6BD6B), modifier = Modifier.size(18.dp))
+            if (label != null) {
+                Text(
+                    text = label,
+                    style = MilTheme.mono(sizeSp = 12f, bold = true),
+                    color = Color(0xFFFFF8E9)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeMedallionRow(
+    savedCount: Int,
+    codexUnlocked: Int,
+    codexTotal: Int,
+    onOpenGenerator: () -> Unit,
+    onOpenStories: () -> Unit,
+    onOpenSavedWorlds: () -> Unit,
+    onOpenCodex: () -> Unit
+) {
+    val lang = LocalAppLanguage.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        HomeActionMedallion(
+            icon = Icons.Rounded.Public,
+            title = tr(lang, "Novo", "New"),
+            badge = null,
+            tag = "home_new_world",
+            onClick = onOpenGenerator,
+            modifier = Modifier.weight(1f)
+        )
+        HomeActionMedallion(
+            icon = Icons.Rounded.AutoStories,
+            title = tr(lang, "Crônicas", "Stories"),
+            badge = "5",
+            tag = "home_stories",
+            onClick = onOpenStories,
+            modifier = Modifier.weight(1f)
+        )
+        HomeActionMedallion(
+            icon = Icons.Rounded.Inventory2,
+            title = tr(lang, "Mundos", "Worlds"),
+            badge = if (savedCount > 0) "$savedCount" else null,
+            tag = "home_saved_worlds",
+            onClick = onOpenSavedWorlds,
+            modifier = Modifier.weight(1f)
+        )
+        HomeActionMedallion(
+            icon = Icons.Rounded.MenuBook,
+            title = tr(lang, "Códice", "Codex"),
+            badge = "$codexUnlocked/$codexTotal",
+            tag = "home_codex",
+            onClick = onOpenCodex,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun HomeActionMedallion(
+    icon: ImageVector,
     title: String,
-    subtitle: String,
-    accent: Color,
-    softBg: Color,
+    badge: String?,
     tag: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val c = MilTheme.colors
+    val brassBright = Color(0xFFE6BD6B)
+    val ivory = Color(0xFFFFF8E9)
     Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(20.dp),
-        color = c.superficie,
-        border = BorderStroke(1.dp, c.linha),
-        shadowElevation = 3.dp,
+        shape = RoundedCornerShape(14.dp),
+        color = Color(0xC70E1B20),
+        border = BorderStroke(1.dp, Color(0x99D9A74A)),
         modifier = modifier
-            .heightIn(min = 104.dp)
+            .heightIn(min = 66.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
             .testTag(tag)
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
         ) {
             Box(
                 modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(softBg),
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x29E6BD6B))
+                    .border(1.dp, Color(0x73E6BD6B), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
+                Icon(icon, contentDescription = title, tint = brassBright, modifier = Modifier.size(16.dp))
             }
-            Text(title, style = MaterialTheme.typography.titleMedium, color = c.tinta)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = c.tintaMuted)
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = ivory,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (badge != null) {
+                Text(
+                    text = badge,
+                    style = MilTheme.mono(sizeSp = 9.5f, bold = true),
+                    color = brassBright.copy(alpha = 0.9f),
+                    maxLines = 1
+                )
+            }
         }
     }
 }

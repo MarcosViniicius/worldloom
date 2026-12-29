@@ -70,6 +70,9 @@ data class MilMargensUiState(
     val showDynastyTreeDialog: Boolean = false,
     val showBranchComparatorDialog: Boolean = false,
     val showFamilyCreatorDialog: Boolean = false,
+    val showPauseMenu: Boolean = false,
+    val immersiveHudHidden: Boolean = false,
+    val pendingCatastrophePower: PowerTool? = null,
     val exportedJsonPreview: String? = null
 )
 
@@ -308,8 +311,55 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 cameraCenterX = it.world.plazaX.toFloat(),
                 cameraCenterY = it.world.plazaY.toFloat(),
                 cameraZoom = 1.25f,
-                activeDockTab = DockTab.MAP
+                activeDockTab = DockTab.MAP,
+                showPauseMenu = false,
+                immersiveHudHidden = false
             )
+        }
+    }
+
+    private var wasPausedBeforeMenu = false
+
+    fun openPauseMenu() {
+        soundScape.playCue("click")
+        val w = _uiState.value.world
+        wasPausedBeforeMenu = w.paused
+        viewModelScope.launch(Dispatchers.IO) { storage.saveWorld(w) }
+        _uiState.update {
+            it.copy(
+                showPauseMenu = true,
+                world = w.copy(paused = true),
+                activeDockTab = DockTab.MAP,
+                immersiveHudHidden = false
+            )
+        }
+    }
+
+    fun closePauseMenu() {
+        soundScape.playCue("click")
+        _uiState.update {
+            it.copy(
+                showPauseMenu = false,
+                world = it.world.copy(paused = wasPausedBeforeMenu)
+            )
+        }
+    }
+
+    fun toggleImmersiveHud() {
+        soundScape.playCue("click")
+        _uiState.update {
+            val hide = !it.immersiveHudHidden
+            it.copy(
+                immersiveHudHidden = hide,
+                activeDockTab = if (hide) DockTab.MAP else it.activeDockTab,
+                selectedResidentId = if (hide) null else it.selectedResidentId
+            )
+        }
+    }
+
+    fun spinHomeOrbit(deltaYawDeg: Float) {
+        _uiState.update {
+            it.copy(cameraYawDeg = (it.cameraYawDeg + deltaYawDeg + 360f) % 360f)
         }
     }
 
@@ -325,7 +375,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 selectedPower = null,
                 selectedBuildType = null,
                 selectedResidentId = null,
-                followingResidentId = null
+                followingResidentId = null,
+                showPauseMenu = false,
+                immersiveHudHidden = false
             )
         }
     }
@@ -534,6 +586,27 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             )
             return
         }
+        if (tool != null && tool.isCatastrophe && _uiState.value.selectedPower != tool) {
+            _uiState.update { it.copy(pendingCatastrophePower = tool) }
+            return
+        }
+        activatePowerImmediate(tool)
+    }
+
+    fun confirmCatastrophePower(saveSafetyBranch: Boolean) {
+        val tool = _uiState.value.pendingCatastrophePower ?: return
+        if (saveSafetyBranch) {
+            createTimelineBranch("Antes de ${tool.namePt} (D${_uiState.value.world.day})")
+        }
+        _uiState.update { it.copy(pendingCatastrophePower = null) }
+        activatePowerImmediate(tool)
+    }
+
+    fun dismissCatastropheConfirm() {
+        _uiState.update { it.copy(pendingCatastrophePower = null) }
+    }
+
+    private fun activatePowerImmediate(tool: PowerTool?) {
         _uiState.update {
             it.copy(
                 selectedPower = tool,

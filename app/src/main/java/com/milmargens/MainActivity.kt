@@ -6,6 +6,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -19,6 +27,7 @@ import com.milmargens.ui.gl.DioramaGlView
 import com.milmargens.ui.theme.AppLanguage
 import com.milmargens.ui.theme.LocalAppLanguage
 import com.milmargens.ui.theme.MilMargensTheme
+import com.milmargens.ui.theme.tr
 import com.milmargens.viewmodel.AppScreen
 import com.milmargens.viewmodel.DockTab
 import com.milmargens.viewmodel.GameViewModel
@@ -37,7 +46,9 @@ class MainActivity : ComponentActivity() {
             CompositionLocalProvider(LocalAppLanguage provides lang) {
                 MilMargensTheme(
                     darkTheme = state.prefs.darkTheme,
-                    textScale = state.prefs.textScale
+                    textScale = state.prefs.textScale,
+                    colorblindProfile = state.prefs.colorblindProfile,
+                    highContrast = state.prefs.highContrast
                 ) {
                     MilMargensApp(state = state, viewModel = viewModel)
                 }
@@ -58,34 +69,129 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun MilMargensApp(state: MilMargensUiState, viewModel: GameViewModel) {
-    // Predictable Android Back stack per docs/08-interface.md
+    val lang = LocalAppLanguage.current
+
+    // Predictable Back stack: clears tools/sheets, toggles Contemplation HUD, or opens integrated Pause Menu
     BackHandler(enabled = state.screen == AppScreen.GAME_WORLD) {
         when {
+            state.showPauseMenu -> viewModel.closePauseMenu()
+            state.immersiveHudHidden -> viewModel.toggleImmersiveHud()
             state.orderingResidentId != null -> viewModel.clearActiveTool()
             state.selectedResidentId != null -> viewModel.selectResident(null)
             state.selectedPower != null || state.selectedBuildType != null -> viewModel.clearActiveTool()
             state.activeDockTab != DockTab.MAP -> viewModel.selectDockTab(DockTab.MAP)
-            else -> viewModel.returnToHub()
+            else -> viewModel.openPauseMenu()
         }
     }
 
-    when (state.screen) {
-        AppScreen.HOME_HUB -> HomeHubScreen(
-            state = state,
-            onContinueWorld = viewModel::openCurrentWorld,
-            onOpenGenerator = { viewModel.setShowGenerator(true) },
-            onOpenStories = { viewModel.setShowStories(true) },
-            onOpenSavedWorlds = { viewModel.setShowSavedWorlds(true) },
-            onOpenCodex = { viewModel.setShowCodex(true) },
-            onToggleTheme = viewModel::toggleDarkTheme,
-            onToggleLanguage = viewModel::toggleLanguage,
-            onOpenSettings = { viewModel.setShowSettings(true) }
-        )
-
-        AppScreen.GAME_WORLD -> GameWorldScreen(state = state, viewModel = viewModel)
+    val isHome = state.screen == AppScreen.HOME_HUB
+    val targetZoom = if (isHome) 0.68f else state.cameraZoom
+    val animDuration = if (state.prefs.reduceMotion) 0 else 580
+    val animatedZoom by animateFloatAsState(
+        targetValue = targetZoom,
+        animationSpec = tween(durationMillis = animDuration, easing = FastOutSlowInEasing),
+        label = "atlas_camera_zoom"
+    )
+    val activeBrushRadius = when {
+        isHome -> null
+        state.selectedPower != null -> state.powerBrushRadius
+        state.selectedBuildType != null -> 0
+        else -> null
     }
 
-    // Shared Modal Dialogs
+    Box(modifier = Modifier.fillMaxSize()) {
+        // LAYER 0 (ALWAYS ALIVE): Single OpenGL ES 3.0 3D Living Planet shared seamlessly by Home & Gameplay
+        DioramaGlView(
+            world = state.world,
+            boats = state.boats,
+            vfxEvents = state.vfxEvents,
+            lens = if (isHome) com.milmargens.sim.DataLens.NORMAL else state.activeLens,
+            lightMode = state.prefs.lightMode,
+            quality = state.prefs.graphicsQuality,
+            reduceMotion = state.prefs.reduceMotion,
+            cameraCenterX = if (isHome) state.world.plazaX.toFloat() else state.cameraCenterX,
+            cameraCenterY = if (isHome) state.world.plazaY.toFloat() else state.cameraCenterY,
+            cameraZoom = animatedZoom,
+            cameraYawDeg = state.cameraYawDeg,
+            selectedResidentId = state.selectedResidentId,
+            orderingResidentId = state.orderingResidentId,
+            activeBrushRadius = activeBrushRadius,
+            isPaintMode = state.paintModeActive,
+            selectedBuildType = state.selectedBuildType,
+            isHomeShowcase = isHome,
+            isDarkTheme = state.prefs.darkTheme,
+            isColorblindMode = state.prefs.colorblindProfile != "STANDARD",
+            cameraSensitivity = state.prefs.cameraSensitivity,
+            invertCameraPan = state.prefs.invertCameraPan,
+            tapOnlyPaint = state.prefs.tapOnlyPaint,
+            onHomeSpin = viewModel::spinHomeOrbit,
+            onCameraChange = viewModel::setCamera,
+            onTileInteract = viewModel::onTileTappedOrPainted
+        )
+
+        // LAYER 1: Floating Atlas Home Overlay directly over the live rotating 3D planet
+        AnimatedVisibility(
+            visible = isHome,
+            enter = fadeIn(tween(if (state.prefs.reduceMotion) 0 else 280)),
+            exit = fadeOut(tween(if (state.prefs.reduceMotion) 0 else 240))
+        ) {
+            HomeHubScreen(
+                state = state,
+                onContinueWorld = viewModel::openCurrentWorld,
+                onOpenGenerator = { viewModel.setShowGenerator(true) },
+                onOpenStories = { viewModel.setShowStories(true) },
+                onOpenSavedWorlds = { viewModel.setShowSavedWorlds(true) },
+                onOpenCodex = { viewModel.setShowCodex(true) },
+                onToggleTheme = viewModel::toggleDarkTheme,
+                onToggleLanguage = viewModel::toggleLanguage,
+                onOpenSettings = { viewModel.setShowSettings(true) }
+            )
+        }
+
+        // LAYER 2: Compact Diegetic Gameplay HUD, Drawers & Resident Inspector
+        AnimatedVisibility(
+            visible = !isHome,
+            enter = fadeIn(tween(if (state.prefs.reduceMotion) 0 else 280)),
+            exit = fadeOut(tween(if (state.prefs.reduceMotion) 0 else 220))
+        ) {
+            GameWorldHudLayer(state = state, viewModel = viewModel)
+        }
+
+        // LAYER 3: Integrated Atlas Pause Menu over paused 3D world
+        AnimatedVisibility(
+            visible = !isHome && state.showPauseMenu,
+            enter = fadeIn(tween(if (state.prefs.reduceMotion) 0 else 180)),
+            exit = fadeOut(tween(if (state.prefs.reduceMotion) 0 else 150))
+        ) {
+            PauseOverlay(
+                world = state.world,
+                onResume = viewModel::closePauseMenu,
+                onSaveBranch = { viewModel.createTimelineBranch("Pausa D${state.world.day}") },
+                onOpenSavedWorlds = { viewModel.setShowSavedWorlds(true) },
+                onOpenSettings = { viewModel.setShowSettings(true) },
+                onReturnToGlobe = viewModel::returnToHub
+            )
+        }
+    }
+
+    // LAYER 4: Shared Atlas Modal Dialogs & Wax Seal Confirmations
+    state.pendingCatastrophePower?.let { power ->
+        ConfirmSealDialog(
+            title = tr(lang, "Invocar ${power.namePt}?", "Unleash ${power.nameEn}?"),
+            message = tr(
+                lang,
+                "Este poder catastrófico altera permanentemente o relevo, as obras e a vida dos moradores nesta linha do tempo.",
+                "This catastrophic power permanently reshapes terrain, structures, and lives on this timeline."
+            ),
+            confirmLabel = tr(lang, "Armar Poder", "Arm Power"),
+            isDestructive = true,
+            secondaryActionLabel = tr(lang, "Salvar Ramificação antes de armar", "Save Safety Branch First"),
+            onSecondaryAction = { viewModel.confirmCatastrophePower(saveSafetyBranch = true) },
+            onConfirm = { viewModel.confirmCatastrophePower(saveSafetyBranch = false) },
+            onDismiss = viewModel::dismissCatastropheConfirm
+        )
+    }
+
     if (state.showGeneratorSheet) {
         WorldGeneratorDialog(
             onDismiss = { viewModel.setShowGenerator(false) },
@@ -187,39 +293,12 @@ private fun MilMargensApp(state: MilMargensUiState, viewModel: GameViewModel) {
 }
 
 @Composable
-private fun GameWorldScreen(state: MilMargensUiState, viewModel: GameViewModel) {
+private fun GameWorldHudLayer(state: MilMargensUiState, viewModel: GameViewModel) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isLandscape = maxWidth > maxHeight
-        val portraitSheetMaxH = (maxHeight * 0.39f).coerceIn(220.dp, 285.dp)
-        val activeBrushRadius = when {
-            state.selectedPower != null -> state.powerBrushRadius
-            state.selectedBuildType != null -> 0
-            else -> null
-        }
+        val portraitSheetMaxH = (maxHeight * 0.42f).coerceIn(235.dp, 310.dp)
 
-        // Full-bleed Real OpenGL ES 3.0 3D Living Planet & Dynamic Lighting Engine
-        DioramaGlView(
-            world = state.world,
-            boats = state.boats,
-            vfxEvents = state.vfxEvents,
-            lens = state.activeLens,
-            lightMode = state.prefs.lightMode,
-            quality = state.prefs.graphicsQuality,
-            reduceMotion = state.prefs.reduceMotion,
-            cameraCenterX = state.cameraCenterX,
-            cameraCenterY = state.cameraCenterY,
-            cameraZoom = state.cameraZoom,
-            cameraYawDeg = state.cameraYawDeg,
-            selectedResidentId = state.selectedResidentId,
-            orderingResidentId = state.orderingResidentId,
-            activeBrushRadius = activeBrushRadius,
-            isPaintMode = state.paintModeActive,
-            selectedBuildType = state.selectedBuildType,
-            onCameraChange = viewModel::setCamera,
-            onTileInteract = viewModel::onTileTappedOrPainted
-        )
-
-        // Top HUD Pill Bar + Non-intrusive Slim Notification Strip
+        // Top HUD + Wax Seal Alerts
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -229,7 +308,7 @@ private fun GameWorldScreen(state: MilMargensUiState, viewModel: GameViewModel) 
             TopHudPillBar(
                 state = state,
                 isLandscape = isLandscape,
-                onMenuClick = viewModel::returnToHub,
+                onMenuClick = viewModel::openPauseMenu,
                 onSettingsClick = { viewModel.setShowSettings(true) },
                 onTogglePause = viewModel::togglePause,
                 onStepDay = viewModel::stepOneDay,
@@ -245,7 +324,8 @@ private fun GameWorldScreen(state: MilMargensUiState, viewModel: GameViewModel) 
                     val fav = state.world.livingResidents().firstOrNull { it.favorited }
                     if (fav != null) viewModel.selectResident(fav.id)
                 },
-                onOpenGoal = { viewModel.setShowGoal(true) }
+                onOpenGoal = { viewModel.setShowGoal(true) },
+                onToggleImmersive = viewModel::toggleImmersiveHud
             )
             FloatingAlertsStack(
                 state = state,
@@ -255,7 +335,8 @@ private fun GameWorldScreen(state: MilMargensUiState, viewModel: GameViewModel) 
             )
         }
 
-        // Drawer / Side Sheet content builder
+        if (state.immersiveHudHidden) return@BoxWithConstraints
+
         val sheetContent: @Composable (Modifier) -> Unit = { mod ->
             when (state.activeDockTab) {
                 DockTab.POWERS -> PowersSheet(
@@ -308,7 +389,6 @@ private fun GameWorldScreen(state: MilMargensUiState, viewModel: GameViewModel) 
 
         if (isLandscape) {
             val mirrored = state.prefs.leftHandedLandscape
-            // LANDSCAPE: Vertical navigation rail + optional opposite-side drawer (mirrors cleanly for Left-Handed mode!)
             LandscapeNavRail(
                 activeTab = state.activeDockTab,
                 onSelectTab = viewModel::selectDockTab,
@@ -321,7 +401,7 @@ private fun GameWorldScreen(state: MilMargensUiState, viewModel: GameViewModel) 
                 Box(
                     modifier = Modifier
                         .align(if (mirrored) Alignment.BottomStart else Alignment.BottomEnd)
-                        .widthIn(min = 270.dp, max = 330.dp)
+                        .widthIn(min = 280.dp, max = 340.dp)
                         .fillMaxHeight()
                         .statusBarsPadding()
                         .navigationBarsPadding()
@@ -341,8 +421,8 @@ private fun GameWorldScreen(state: MilMargensUiState, viewModel: GameViewModel) 
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(
-                        start = if (mirrored) (if (state.activeDockTab != DockTab.MAP) 342.dp else 10.dp) else 76.dp,
-                        end = if (mirrored) 76.dp else (if (state.activeDockTab != DockTab.MAP) 342.dp else 10.dp),
+                        start = if (mirrored) (if (state.activeDockTab != DockTab.MAP) 352.dp else 10.dp) else 76.dp,
+                        end = if (mirrored) 76.dp else (if (state.activeDockTab != DockTab.MAP) 352.dp else 10.dp),
                         bottom = 6.dp
                     ),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -375,9 +455,10 @@ private fun GameWorldScreen(state: MilMargensUiState, viewModel: GameViewModel) 
                 )
             }
         } else {
-            // PORTRAIT: Slim Bottom Stack leaving top 60–85% clear
             Column(
-                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -408,7 +489,11 @@ private fun GameWorldScreen(state: MilMargensUiState, viewModel: GameViewModel) 
                     onSaveSafetyBranch = { viewModel.createTimelineBranch("Marco Seguro D${state.world.day}") },
                     onClearTool = viewModel::clearActiveTool
                 )
-                if (state.activeDockTab != DockTab.MAP) {
+                AnimatedVisibility(
+                    visible = state.activeDockTab != DockTab.MAP,
+                    enter = fadeIn() + slideInVertically { it / 3 },
+                    exit = fadeOut() + slideOutVertically { it / 3 }
+                ) {
                     Box(modifier = Modifier.padding(horizontal = 8.dp)) {
                         sheetContent(Modifier.height(portraitSheetMaxH))
                     }

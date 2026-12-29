@@ -21,20 +21,26 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
-import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.res.ResourcesCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.milmargens.R
 import com.milmargens.sim.*
+import com.milmargens.ui.components.romanEra
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.max
 import kotlin.math.min
 
 /**
  * Full-bleed OpenGL ES 3.0 3D Living Planet View integrated cleanly with Jetpack Compose.
- * Includes exact curved-planet raycasting, yaw-aligned touch gestures, 3D building aim/drop,
- * direct resident map-orders, and crisp native-DPI floating Kingdom Nameplates & Diplomacy Arcs.
+ * Remains alive as a single instance across Home Showcase (gentle orbital spin) and Gameplay
+ * (smooth camera dive-in, zero OpenGL context reload or flicker).
+ * Includes Atlas Cartographic city banners with zoom-aware LOD, colorblind-safe diplomacy arcs,
+ * and configurable camera sensitivity / pan inversion / tap-only painting.
  */
 @Composable
 fun DioramaGlView(
@@ -54,10 +60,18 @@ fun DioramaGlView(
     activeBrushRadius: Int?,
     isPaintMode: Boolean,
     selectedBuildType: StructureType? = null,
+    isHomeShowcase: Boolean = false,
+    isDarkTheme: Boolean = false,
+    isColorblindMode: Boolean = false,
+    cameraSensitivity: Float = 1.0f,
+    invertCameraPan: Boolean = false,
+    tapOnlyPaint: Boolean = false,
+    onHomeSpin: (Float) -> Unit = {},
     onCameraChange: (Float, Float, Float) -> Unit,
     onTileInteract: (Int, Int, Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val camera = remember { GlCameraController() }
     val stateRef = remember { AtomicReference<RenderSceneState?>(null) }
     val renderer = remember { MilMargensGlRenderer(stateRef) }
@@ -66,7 +80,7 @@ fun DioramaGlView(
     val orderDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f) }
     val arcPath = remember { Path() }
 
-    // Push latest immutable scene snapshot to the GL thread with zero locking!
+    // Push latest immutable scene snapshot to the GL thread with zero locking
     stateRef.set(
         RenderSceneState(
             world = world,
@@ -80,11 +94,12 @@ fun DioramaGlView(
             cameraCenterY = cameraCenterY,
             cameraZoom = cameraZoom,
             cameraYawDeg = cameraYawDeg,
-            selectedResidentId = selectedResidentId,
-            hoverTile = hoverTile,
-            activeBrushRadius = activeBrushRadius,
-            isPaintMode = isPaintMode,
-            selectedBuildType = selectedBuildType
+            selectedResidentId = if (isHomeShowcase) null else selectedResidentId,
+            hoverTile = if (isHomeShowcase) null else hoverTile,
+            activeBrushRadius = if (isHomeShowcase) null else activeBrushRadius,
+            isPaintMode = !isHomeShowcase && isPaintMode,
+            selectedBuildType = if (isHomeShowcase) null else selectedBuildType,
+            isHomeShowcase = isHomeShowcase
         )
     )
 
@@ -96,6 +111,11 @@ fun DioramaGlView(
     val currentBuildType by rememberUpdatedState(selectedBuildType)
     val currentOrdering by rememberUpdatedState(orderingResidentId)
     val currentWorld by rememberUpdatedState(world)
+    val currentHomeShowcase by rememberUpdatedState(isHomeShowcase)
+    val currentSensitivity by rememberUpdatedState(cameraSensitivity.coerceIn(0.5f, 1.8f))
+    val currentInvertPan by rememberUpdatedState(invertCameraPan)
+    val currentTapOnly by rememberUpdatedState(tapOnlyPaint)
+    val currentOnHomeSpin by rememberUpdatedState(onHomeSpin)
     val currentOnCamera by rememberUpdatedState(onCameraChange)
     val currentOnInteract by rememberUpdatedState(onTileInteract)
 
@@ -115,35 +135,47 @@ fun DioramaGlView(
         }
     }
 
-    // Crisp native-DPI Paints for floating Kingdom Nameplates & Selected Resident Tag
+    // Load real bundled Cinzel & Plus Jakarta Sans typefaces for crisp diegetic 3D map banners
+    val cinzelTypeface = remember(context) {
+        runCatching { ResourcesCompat.getFont(context, R.font.cinzel) }.getOrNull()
+            ?: Typeface.create(Typeface.SERIF, Typeface.BOLD)
+    }
+    val sansTypeface = remember(context) {
+        runCatching { ResourcesCompat.getFont(context, R.font.plus_jakarta_sans) }.getOrNull()
+            ?: Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+    }
+
     val bannerBgPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL } }
-    val bannerBorderPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.4f } }
-    val bannerTextPaint = remember {
+    val bannerOuterBorderPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.6f } }
+    val bannerInnerBorderPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.2f } }
+    val bannerStemPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.2f } }
+    val bannerPinPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL } }
+
+    val bannerTextPaint = remember(cinzelTypeface) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.WHITE
-            textSize = 24f
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            textAlign = Paint.Align.CENTER
-        }
-    }
-    val bannerSubPaint = remember {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.rgb(225, 240, 234)
-            textSize = 18f
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
-            textAlign = Paint.Align.CENTER
-        }
-    }
-    val residentTagPaint = remember {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.WHITE
             textSize = 23f
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            typeface = Typeface.create(cinzelTypeface, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
-            setShadowLayer(4f, 0f, 2f, android.graphics.Color.argb(210, 8, 16, 26))
+        }
+    }
+    val bannerSubPaint = remember(sansTypeface) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = 17.5f
+            typeface = Typeface.create(sansTypeface, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+    }
+    val residentTagPaint = remember(sansTypeface) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.rgb(248, 242, 228)
+            textSize = 22f
+            typeface = Typeface.create(sansTypeface, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+            setShadowLayer(5f, 0f, 2f, android.graphics.Color.argb(220, 12, 20, 24))
         }
     }
     val bannerRect = remember { RectF() }
+    val innerRect = remember { RectF() }
 
     Box(modifier = modifier.fillMaxSize()) {
         // 1. Real OpenGL ES 3.0 3D Planet Surface
@@ -161,7 +193,7 @@ fun DioramaGlView(
             modifier = Modifier.fillMaxSize()
         )
 
-        // 2. Transparent Gesture & Crisp 2D Nameplate/Arc Overlay (synchronized to 3D Camera VP Matrix!)
+        // 2. Transparent Gesture & Atlas Cartographic 2D Overlay
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
@@ -169,6 +201,23 @@ fun DioramaGlView(
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         val firstDown = awaitFirstDown(requireUnconsumed = false)
+
+                        // Interactive Planet Spin right on the Home Showcase!
+                        if (currentHomeShowcase) {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val pressed = event.changes.filter { it.pressed }
+                                if (pressed.isEmpty()) break
+                                val ch = pressed.first()
+                                val dx = ch.position.x - ch.previousPosition.x
+                                if (kotlin.math.abs(dx) > 0.5f) {
+                                    currentOnHomeSpin(dx * 0.25f)
+                                    ch.consume()
+                                }
+                            }
+                            return@awaitEachGesture
+                        }
+
                         var moved = false
                         var multiTouchUsed = false
                         var dragPaintedAny = false
@@ -184,13 +233,16 @@ fun DioramaGlView(
                             val pressed = event.changes.filter { it.pressed }
                             if (pressed.isEmpty()) break
 
+                            val panSign = if (currentInvertPan) -1f else 1f
+                            val sens = currentSensitivity
+
                             if (pressed.size >= 2) {
                                 moved = true
                                 multiTouchUsed = true
                                 val zoomChange = event.calculateZoom()
                                 val pan = event.calculatePan()
                                 val newZoom = (currentZoom * zoomChange).coerceIn(0.45f, 4.2f)
-                                val (dGx, dGz) = camera.screenDeltaToWorldPan(pan.x, pan.y)
+                                val (dGx, dGz) = camera.screenDeltaToWorldPan(pan.x * sens * panSign, pan.y * sens * panSign)
                                 currentOnCamera(currentCamX + dGx, currentCamY + dGz, newZoom)
                                 pressed.forEach { if (it.positionChanged()) it.consume() }
                             } else if (!multiTouchUsed) {
@@ -200,7 +252,7 @@ fun DioramaGlView(
                                 if (maxDist > 24f) moved = true
 
                                 val painting = currentBrush != null && currentPaintMode && currentOrdering == null
-                                if (painting) {
+                                if (painting && !currentTapOnly) {
                                     val tile = camera.screenToGrid(ch.position.x, ch.position.y, currentWorld)
                                     hoverTile = tile
                                     val bType = currentBuildType
@@ -218,7 +270,7 @@ fun DioramaGlView(
                                     }
                                     if (ch.positionChanged()) ch.consume()
                                 } else if (moved) {
-                                    val (dGx, dGz) = camera.screenDeltaToWorldPan(delta.x, delta.y)
+                                    val (dGx, dGz) = camera.screenDeltaToWorldPan(delta.x * sens * panSign, delta.y * sens * panSign)
                                     currentOnCamera(currentCamX + dGx, currentCamY + dGz, currentZoom)
                                     if (ch.positionChanged()) ch.consume()
                                 }
@@ -227,7 +279,7 @@ fun DioramaGlView(
 
                         if (!multiTouchUsed) {
                             val upTile = hoverTile ?: downTile
-                            val isSingleBuildDrop = currentBuildType != null && currentPaintMode && !dragPaintedAny
+                            val isSingleBuildDrop = currentBuildType != null && currentPaintMode && !dragPaintedAny && !currentTapOnly
                             if (!moved || isSingleBuildDrop) {
                                 currentOnInteract(upTile.first, upTile.second, false)
                             }
@@ -236,7 +288,8 @@ fun DioramaGlView(
                     }
                 }
         ) {
-            // Keep camera viewport synchronized for exact 2D nameplate projection
+            if (isHomeShowcase) return@Canvas
+
             camera.updateMatrices(
                 cameraCenterX,
                 cameraCenterY,
@@ -246,16 +299,16 @@ fun DioramaGlView(
                 size.height.toInt().coerceAtLeast(1)
             )
 
-            // 1. Crisp 3D-Projected Diplomacy, Trade & War Arcs
+            // 1. 3D-Projected Diplomacy, Trade & War Arcs (Okabe-Ito colorblind-aware)
             val pH = sampleTerrainHeight(world, world.plazaX.toFloat(), world.plazaY.toFloat())
             val homePos = camera.projectToScreen(world.plazaX.toFloat(), pH + 1.8f, world.plazaY.toFloat())
             if (homePos != null) {
                 world.neighbors.forEach { nb ->
                     val col = when {
-                        nb.hasDispute -> Color(0xFFEF4444)
-                        nb.federationMember -> Color(0xFF38BDF8)
-                        nb.isAllied -> Color(0xFF34D399)
-                        nb.hasTradeRoute -> Color(0xFFFBBF24)
+                        nb.hasDispute -> if (isColorblindMode) Color(0xFFE67E22) else Color(0xFFD94A4A)
+                        nb.federationMember -> Color(0xFF56B4E9)
+                        nb.isAllied -> if (isColorblindMode) Color(0xFF56B4E9) else Color(0xFF4CC5B5)
+                        nb.hasTradeRoute -> Color(0xFFD9A74A)
                         else -> return@forEach
                     }
                     val nH = sampleTerrainHeight(world, nb.x.toFloat(), nb.y.toFloat())
@@ -265,58 +318,95 @@ fun DioramaGlView(
                     arcPath.reset()
                     arcPath.moveTo(homePos.first, homePos.second)
                     arcPath.quadraticTo(midX, midY, destPos.first, destPos.second)
-                    drawPath(arcPath, col.copy(alpha = 0.78f), style = Stroke(width = 3.2f, pathEffect = arcDashEffect))
+                    drawPath(arcPath, col.copy(alpha = 0.84f), style = Stroke(width = 3.2f, pathEffect = arcDashEffect))
                 }
             }
 
-            // 2. Razor-Sharp Floating Kingdom Nameplates
+            // 2. Atlas Cartographic City Banners with Progressive Zoom LOD & Brass Pin Stem
             val nc = drawContext.canvas.nativeCanvas
-            fun drawBadge(wx: Float, wz: Float, title: String, sub: String, accentArgb: Int) {
-                val h = sampleTerrainHeight(world, wx, wz) + 2.8f
-                val sp = camera.projectToScreen(wx, h, wz) ?: return
-                if (sp.first < -140f || sp.first > size.width + 140f || sp.second < -80f || sp.second > size.height + 80f) return
-                val textW = max(bannerTextPaint.measureText(title), bannerSubPaint.measureText(sub))
-                val boxW = textW + 28f
-                val boxH = 52f
-                val top = sp.second - boxH - 12f
-                bannerRect.set(sp.first - boxW * 0.5f, top, sp.first + boxW * 0.5f, top + boxH)
-                bannerBgPaint.color = android.graphics.Color.argb(215, 11, 23, 33)
-                bannerBorderPaint.color = accentArgb
-                nc.drawRoundRect(bannerRect, 16f, 16f, bannerBgPaint)
-                nc.drawRoundRect(bannerRect, 16f, 16f, bannerBorderPaint)
-                nc.drawText(title, sp.first, top + 24f, bannerTextPaint)
-                nc.drawText(sub, sp.first, top + 44f, bannerSubPaint)
+            val distantLod = cameraZoom < 0.78f
+            val bgColor = if (isDarkTheme) android.graphics.Color.argb(228, 16, 28, 32) else android.graphics.Color.argb(236, 244, 236, 220)
+            val titleColor = if (isDarkTheme) android.graphics.Color.rgb(244, 236, 220) else android.graphics.Color.rgb(30, 25, 20)
+            val subColor = if (isDarkTheme) android.graphics.Color.rgb(203, 191, 169) else android.graphics.Color.rgb(74, 63, 51)
+            val brassArgb = if (isDarkTheme) android.graphics.Color.rgb(217, 167, 74) else android.graphics.Color.rgb(143, 98, 20)
+            val brassHairArgb = if (isDarkTheme) android.graphics.Color.argb(120, 217, 167, 74) else android.graphics.Color.argb(120, 143, 98, 20)
+
+            fun drawAtlasBanner(wx: Float, wz: Float, title: String, sub: String?, accentArgb: Int) {
+                val anchorH = sampleTerrainHeight(world, wx, wz) + 2.1f
+                val anchor = camera.projectToScreen(wx, anchorH, wz) ?: return
+                if (anchor.first < -160f || anchor.first > size.width + 160f || anchor.second < -90f || anchor.second > size.height + 90f) return
+
+                bannerTextPaint.color = titleColor
+                bannerSubPaint.color = subColor
+                val titleW = bannerTextPaint.measureText(title)
+                val subW = if (sub != null) bannerSubPaint.measureText(sub) else 0f
+                val boxW = max(titleW, subW) + 34f
+                val boxH = if (sub != null) 54f else 34f
+                val stemH = if (distantLod) 14f else 20f
+                val top = anchor.second - stemH - boxH
+
+                // Brass pin & stem connecting banner to town plaza
+                bannerStemPaint.color = brassArgb
+                bannerPinPaint.color = accentArgb
+                nc.drawLine(anchor.first, anchor.second, anchor.first, top + boxH, bannerStemPaint)
+                nc.drawCircle(anchor.first, anchor.second, 4.5f, bannerPinPaint)
+
+                // Double-bordered parchment/obsidian plaque
+                bannerRect.set(anchor.first - boxW * 0.5f, top, anchor.first + boxW * 0.5f, top + boxH)
+                innerRect.set(bannerRect.left + 4f, bannerRect.top + 4f, bannerRect.right - 4f, bannerRect.bottom - 4f)
+                bannerBgPaint.color = bgColor
+                bannerOuterBorderPaint.color = accentArgb
+                bannerInnerBorderPaint.color = brassHairArgb
+
+                nc.drawRoundRect(bannerRect, 10f, 10f, bannerBgPaint)
+                nc.drawRoundRect(bannerRect, 10f, 10f, bannerOuterBorderPaint)
+                nc.drawRoundRect(innerRect, 7f, 7f, bannerInnerBorderPaint)
+
+                if (sub != null) {
+                    nc.drawText(title, anchor.first, top + 24f, bannerTextPaint)
+                    nc.drawText(sub, anchor.first, top + 44f, bannerSubPaint)
+                } else {
+                    nc.drawText(title, anchor.first, top + 24f, bannerTextPaint)
+                }
             }
 
-            drawBadge(
+            val playerAccent = if (isDarkTheme) 0xFF4CC5B5.toInt() else 0xFF0A5E56.toInt()
+            drawAtlasBanner(
                 wx = world.plazaX.toFloat(),
                 wz = world.plazaY.toFloat(),
-                title = "★ ${world.cityName}",
-                sub = "Era ${world.era} · ${world.livingResidents().size} hab · ${world.inventions.size} inv",
-                accentArgb = 0xFF14D9B5.toInt()
+                title = if (distantLod) "✦ ${world.cityName.uppercase()} · ${romanEra(world.era)}" else "✦ ${world.cityName.uppercase()}",
+                sub = if (distantLod) null else "Era ${romanEra(world.era)} · ${world.livingResidents().size} hab",
+                accentArgb = playerAccent
             )
             world.neighbors.forEach { nb ->
                 val tag = when {
                     nb.hasDispute -> "⚔ "
-                    nb.federationMember -> "👑 "
+                    nb.federationMember -> "♛ "
                     nb.isAllied -> "✦ "
-                    else -> ""
+                    else -> "◆ "
                 }
-                drawBadge(
+                drawAtlasBanner(
                     wx = nb.x.toFloat(),
                     wz = nb.y.toFloat(),
-                    title = "$tag${nb.name}",
-                    sub = "Era ${nb.era} · ${nb.population} hab",
+                    title = "$tag${nb.name.uppercase()}",
+                    sub = if (distantLod) null else "Era ${romanEra(nb.era)} · ${nb.population} hab",
                     accentArgb = nb.bannerColorHex.toInt()
                 )
             }
 
-            // 3. Selected Resident Name & Active Order Destination Marker
+            // 3. Selected Resident Nameplate & Active Order Path
             selectedResidentId?.let { id ->
                 world.residents.find { it.id == id && it.isAlive }?.let { r ->
-                    val h = sampleTerrainHeight(world, r.worldX, r.worldY) + 1.5f
+                    val h = sampleTerrainHeight(world, r.worldX, r.worldY) + 1.6f
                     camera.projectToScreen(r.worldX, h, r.worldY)?.let { sp ->
-                        nc.drawText(r.name, sp.first, sp.second - 14f, residentTagPaint)
+                        val label = r.name
+                        val tw = residentTagPaint.measureText(label) + 22f
+                        bannerRect.set(sp.first - tw * 0.5f, sp.second - 36f, sp.first + tw * 0.5f, sp.second - 10f)
+                        bannerBgPaint.color = android.graphics.Color.argb(215, 16, 28, 32)
+                        bannerOuterBorderPaint.color = brassArgb
+                        nc.drawRoundRect(bannerRect, 8f, 8f, bannerBgPaint)
+                        nc.drawRoundRect(bannerRect, 8f, 8f, bannerOuterBorderPaint)
+                        nc.drawText(label, sp.first, sp.second - 17f, residentTagPaint)
                     }
                     if (r.orderTargetX != null && r.orderTargetY != null) {
                         val oh = sampleTerrainHeight(world, r.orderTargetX.toFloat(), r.orderTargetY.toFloat()) + 1.0f
@@ -324,13 +414,13 @@ fun DioramaGlView(
                         val endP = camera.projectToScreen(r.orderTargetX.toFloat(), oh, r.orderTargetY.toFloat())
                         if (startP != null && endP != null) {
                             drawLine(
-                                color = Color(0xFF2DD4BF),
+                                color = Color(0xFFD9A74A),
                                 start = Offset(startP.first, startP.second),
                                 end = Offset(endP.first, endP.second),
                                 strokeWidth = 3.5f,
                                 pathEffect = orderDashEffect
                             )
-                            drawCircle(Color(0xFF2DD4BF), radius = 10f, center = Offset(endP.first, endP.second), style = Stroke(3f))
+                            drawCircle(Color(0xFFD9A74A), radius = 10f, center = Offset(endP.first, endP.second), style = Stroke(3f))
                         }
                     }
                 }

@@ -27,7 +27,8 @@ internal data class RenderSceneState(
     val hoverTile: Pair<Int, Int>?,
     val activeBrushRadius: Int?,
     val isPaintMode: Boolean,
-    val selectedBuildType: StructureType?
+    val selectedBuildType: StructureType?,
+    val isHomeShowcase: Boolean = false
 )
 
 /**
@@ -208,11 +209,16 @@ internal class MilMargensGlRenderer(
         val nowMs = System.currentTimeMillis()
         val elapsedSec = if (st.reduceMotion) 0f else ((System.nanoTime() - startTimeNs) / 1_000_000_000f)
 
+        val effectiveYaw = if (st.isHomeShowcase && !st.reduceMotion) {
+            (st.cameraYawDeg + elapsedSec * 6.5f) % 360f
+        } else {
+            st.cameraYawDeg
+        }
         glCamera.updateMatrices(
             st.cameraCenterX,
             st.cameraCenterY,
             st.cameraZoom,
-            st.cameraYawDeg,
+            effectiveYaw,
             viewportW,
             viewportH
         )
