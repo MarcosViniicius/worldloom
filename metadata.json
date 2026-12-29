@@ -1,0 +1,8 @@
+{
+  "name": "Mil Margens",
+  "description": "Caixa de areia viva, construtor de civilizações ribeirinhas, impostos, poderes climáticos, dinastias e histórias interativas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

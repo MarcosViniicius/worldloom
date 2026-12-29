@@ -1,0 +1,1064 @@
+package com.milmargens.sim
+
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+
+data class SimulationStepResult(
+    val snapshot: WorldSnapshot,
+    val vfx: List<VfxEvent> = emptyList(),
+    val unlockedCodexIds: Set<String> = emptySet(),
+    val bannerPt: String? = null,
+    val bannerEn: String? = null,
+    val soundCue: String? = null
+)
+
+data class TaxPreview(
+    val estimatedSeasonRevenue: Int,
+    val estimatedTrustDelta: Int,
+    val riskLabelPt: String,
+    val riskLabelEn: String,
+    val isWarning: Boolean
+)
+
+object WorldSimulation {
+
+    fun computeTaxPreview(w: WorldSnapshot): TaxPreview {
+        val workingAdults = w.livingResidents().count { it.age in 18..64 && it.sickDays == 0 }
+        val incomePerDay = (workingAdults * 10 * w.craftTaxRate) / 100
+        val marketFactor = if (w.structures.any { it.type == StructureType.MARKET && it.isComplete && it.ownerCityId == 0 }) 1 else 0
+        val hasGuard = w.structures.any { (it.type == StructureType.GUARD_POST || it.type == StructureType.PALISADE) && it.isComplete && it.ownerCityId == 0 }
+        val evasionPct = if (w.craftTaxRate + w.marketTariffRate >= 30 && !hasGuard) 25 else 0
+        val marketPerDay = (w.households.size * 4 * marketFactor * w.marketTariffRate * (100 - evasionPct)) / 10000
+        val estates = w.households.count { it.houseLevel >= 2 }
+        val seasonRevenue = (incomePerDay + marketPerDay) * 15 + estates * w.propertyTax
+
+        val combined = w.craftTaxRate + (w.marketTariffRate / 2)
+        val (trustDelta, pt, en, warn) = when {
+            combined <= 5 -> Quad(+4, "Paraíso Ribeirinho · Atrai imigrantes", "River Haven · Attracts immigrants", false)
+            combined <= 15 -> Quad(+2, "Equilíbrio Cívico · Consumo saudável", "Civic Balance · Healthy market", false)
+            combined <= 25 -> Quad(-3, "Esforço de Obras · Enche o cofre", "Public Works Push · Builds treasury", false)
+            combined <= 32 -> Quad(-8, "Pressão Fiscal · Risco de contrabando", "Tax Pressure · Smuggling risk", true)
+            else -> Quad(-14, "Tributo Extorsivo · Protesto e êxodo!", "Extortionate Tax · Protest & exodus!", true)
+        }
+        return TaxPreview(seasonRevenue, trustDelta, pt, en, warn)
+    }
+
+    private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+
+    fun advanceTurn(w: WorldSnapshot, nowMs: Long): SimulationStepResult {
+        return when (w.turnPhase) {
+            TurnPhase.DAWN -> stepDawn(w, nowMs)
+            TurnPhase.WORK -> stepWork(w)
+            TurnPhase.DISTRIBUTION -> stepDistribution(w)
+            TurnPhase.CLOSING -> stepClosing(w, nowMs)
+        }
+    }
+
+    private fun stepDawn(w: WorldSnapshot, nowMs: Long): SimulationStepResult {
+        val vfx = mutableListOf<VfxEvent>()
+        var terrainChanged = false
+        val hasFloodgate = w.structures.any { it.type == StructureType.MONUMENT_FLOODGATE && it.isComplete }
+
+        // Only allocate/copy arrays if there are active timers! Huge GC win on 96x96!
+        var fire = w.fireTimer
+        var flood = w.floodTimer
+        var frost = w.frostTimer
+        var moist = w.moisture
+
+        var anyTimer = false
+        for (i in fire.indices) {
+            if (fire[i] > 0 || flood[i] > 0 || frost[i] > 0) {
+                anyTimer = true; break
+            }
+        }
+        if (anyTimer) {
+            fire = w.fireTimer.copyOf()
+            flood = w.floodTimer.copyOf()
+            frost = w.frostTimer.copyOf()
+            moist = w.moisture.copyOf()
+            for (i in fire.indices) {
+                if (fire[i] > 0) { fire[i]--; moist[i] = max(5, moist[i] - 8); terrainChanged = true }
+                if (flood[i] > 0) { flood[i] = if (hasFloodgate && !w.firstFlood.active) 0 else flood[i] - 1; moist[i] = min(100, moist[i] + 6); terrainChanged = true }
+                if (frost[i] > 0) { frost[i]--; terrainChanged = true }
+            }
+        }
+
+        var firstFlood = w.firstFlood
+        var structures = w.structures
+        val chronicle = w.chronicle.toMutableList()
+        var nextId = w.nextEntityId
+        val rng = DeterministicRng(w.seed + w.day * 7919L)
+
+        if (firstFlood.active && w.day == 7 && firstFlood.lowGardenFlooded) {
+            firstFlood = firstFlood.copy(lowGardenFlooded = false)
+            structures = structures.map { if (it.id == 102) it.copy(damaged = false) else it }
+            chronicle.add(0, ChronicleEntry(nextId++, w.day, w.season, w.era, "world", "Dia 7: as águas recuaram e a horta baixa voltou a produzir 16 porções/dia!", "Day 7: floodwaters receded and the low garden resumed 16 portions/day!", 44, 48))
+        }
+
+        var audience = w.activeAudience
+        if (audience != null) {
+            if (audience.daysLeft <= 1) {
+                chronicle.add(0, ChronicleEntry(nextId++, w.day, w.season, w.era, "fiscal", "O conselho encerrou a audiência '${audience.titlePt}'.", "Council resolved audience '${audience.titleEn}'.", w.plazaX, w.plazaY))
+                audience = null
+            } else {
+                audience = audience.copy(daysLeft = audience.daysLeft - 1)
+            }
+        } else if (!firstFlood.active && w.day > 4 && w.day % 11 == 0 && w.era >= 2) {
+            audience = generateContextualAudience(w, rng)
+        }
+
+        // Apply WorldConstitution naturalHazardsLevel (only spawn organic storms/lightning if enabled!)
+        if (!firstFlood.active && w.constitution.naturalHazardsLevel > 0 && w.day > 3 && w.day % 13 == 0) {
+            if (!anyTimer) {
+                fire = w.fireTimer.copyOf()
+                flood = w.floodTimer.copyOf()
+                frost = w.frostTimer.copyOf()
+                moist = w.moisture.copyOf()
+            }
+            val hx = rng.nextInt(8, WORLD_SIZE - 9)
+            val hy = rng.nextInt(8, WORLD_SIZE - 9)
+            val idx = w.idx(hx, hy)
+            when (w.season) {
+                Season.WATERS -> {
+                    for (dy in -2..2) for (dx in -2..2) {
+                        val tx = hx + dx; val ty = hy + dy
+                        if (w.inBounds(tx, ty) && w.elevation[w.idx(tx, ty)] == 2) {
+                            flood[w.idx(tx, ty)] = 3; terrainChanged = true
+                        }
+                    }
+                    vfx += VfxEvent(nextId++, "flood", hx.toFloat(), hy.toFloat(), 3f, nowMs)
+                }
+                Season.SUN -> {
+                    if (w.elevation[idx] >= 2) {
+                        fire[idx] = 3; terrainChanged = true
+                        vfx += VfxEvent(nextId++, "lightning", hx.toFloat(), hy.toFloat(), 2.5f, nowMs)
+                    }
+                }
+                Season.MIST -> {
+                    for (dy in -2..2) for (dx in -2..2) {
+                        val tx = hx + dx; val ty = hy + dy
+                        if (w.inBounds(tx, ty) && w.elevation[w.idx(tx, ty)] >= 2) {
+                            frost[w.idx(tx, ty)] = 2; terrainChanged = true
+                        }
+                    }
+                    vfx += VfxEvent(nextId++, "frost", hx.toFloat(), hy.toFloat(), 3f, nowMs)
+                }
+                Season.FLOWERS -> {
+                    for (dy in -3..3) for (dx in -3..3) {
+                        val tx = hx + dx; val ty = hy + dy
+                        if (w.inBounds(tx, ty)) moist[w.idx(tx, ty)] = min(100, moist[w.idx(tx, ty)] + 25)
+                    }
+                    vfx += VfxEvent(nextId++, "rain", hx.toFloat(), hy.toFloat(), 3.5f, nowMs)
+                }
+            }
+        }
+
+        val updated = w.copy(
+            turnPhase = TurnPhase.WORK,
+            terrainRevision = if (terrainChanged) w.terrainRevision + 1 else w.terrainRevision,
+            fireTimer = fire,
+            floodTimer = flood,
+            frostTimer = frost,
+            moisture = moist,
+            firstFlood = firstFlood,
+            structures = structures,
+            activeAudience = audience,
+            chronicle = chronicle.take(40),
+            nextEntityId = nextId
+        )
+        return SimulationStepResult(updated, vfx)
+    }
+
+    private fun stepWork(w: WorldSnapshot): SimulationStepResult {
+        val rng = DeterministicRng(w.seed + w.day * 3571L + 11L)
+        val living = w.livingResidents()
+        val workingAdults = living.filter { it.age in 18..64 && it.sickDays == 0 }
+        val workShiftLaw = w.lawOption(MunicipalLaw.WORK_SHIFT)
+        val housingLaw = w.lawOption(MunicipalLaw.HOUSING_ALLOC)
+        val plazaLaw = w.lawOption(MunicipalLaw.PLAZA_LIFE)
+        val eduLaw = w.lawOption(MunicipalLaw.EDUCATION_ACCESS)
+        val guardLaw = w.lawOption(MunicipalLaw.GUARD_SERVICE)
+        val extTradeLaw = w.lawOption(MunicipalLaw.EXTERNAL_TRADE)
+        val workBonus = (when (workShiftLaw) { 0 -> 0.85f; 2 -> 1.25f; else -> 1.0f }) *
+            (if (housingLaw == 2) 1.15f else 1.0f)
+
+        if (w.firstFlood.active && w.day <= 6) {
+            val movedResidents = moveResidentsDeterministically(w, rng)
+            return SimulationStepResult(
+                w.copy(turnPhase = TurnPhase.DISTRIBUTION, foodFree = w.foodFree + 8, lastDailyFoodProduced = 8, residents = movedResidents)
+            )
+        }
+
+        var producedFood = 0
+        var producedWater = 12
+        var producedWood = 0
+        var producedStone = 0
+        var producedHerbs = 0
+        var producedMetal = 0
+        var producedTools = 0
+        var producedComfort = 0
+
+        val waterEngMarks = w.specializationMarks[SpecializationBranch.WATER_ENG.name] ?: 0
+        val metalMarks = w.specializationMarks[SpecializationBranch.METAL_CRAFT.name] ?: 0
+        val envLaw = w.lawOption(MunicipalLaw.ENVIRONMENT)
+
+        val structures = w.structures.toMutableList()
+        val incompleteIdx = structures.indexOfFirst { !it.isComplete && it.ownerCityId == 0 }
+        if (incompleteIdx >= 0 && workingAdults.isNotEmpty()) {
+            val st = structures[incompleteIdx]
+            val regimeBuildBonus = if (w.regime == GovernmentRegime.DIRECT_ADMIN || w.regime == GovernmentRegime.ELECTED_COUNCIL) 1 else 0
+            val step = 1 + (if (workShiftLaw == 2) 1 else 0) + (if (w.budget.publicWorks >= 30) 1 else 0) + (if (metalMarks >= 2) 1 else 0) + regimeBuildBonus
+            structures[incompleteIdx] = st.copy(buildProgress = min(st.maxProgress, st.buildProgress + step))
+        }
+
+        for (st in structures) {
+            if (!st.isComplete || st.ownerCityId != 0) continue
+            val cellIdx = w.idx(st.x, st.y)
+            val isFlooded = w.floodTimer[cellIdx] > 0 && waterEngMarks < 5 && envLaw != 2
+            val isFrosted = w.frostTimer[cellIdx] > 0
+            val biome = Biome.fromId(w.biomeIds[cellIdx])
+            val dryPenalty = if (w.moisture[cellIdx] < 25) (if (waterEngMarks >= 2) 0.75f else 0.5f) else 1f
+            val mistPenalty = if (w.season == Season.MIST) 0.8f else 1f
+
+            when (st.type) {
+                StructureType.GARDEN -> if (!isFlooded && !isFrosted) {
+                    val base = if (biome == Biome.FLOODPLAIN) 12 else if (biome == Biome.ORCHARD) 10 else 8
+                    producedFood += max(2, (base * dryPenalty * mistPenalty * workBonus).toInt())
+                }
+                StructureType.FISHERY -> producedFood += 5
+                StructureType.CORRAL -> producedFood += 5
+                StructureType.WELL -> producedWater += 16
+                StructureType.CISTERN -> producedWater += 28
+                StructureType.FOREST_CAMP -> producedWood += when (envLaw) { 0 -> 5; 2 -> 2; else -> 3 }
+                StructureType.QUARRY -> producedStone += 2
+                StructureType.WORKSHOP -> { producedTools += 1; producedComfort += 2 }
+                StructureType.MINE_FORGE -> { producedMetal += 1 + w.oreRichness[cellIdx]; producedTools += 1 }
+                StructureType.CLINIC -> producedHerbs += 1
+                else -> {}
+            }
+        }
+        if (producedWood == 0 && workingAdults.isNotEmpty()) producedWood = if (envLaw == 0) 3 else 2
+        if (producedStone == 0 && workingAdults.isNotEmpty() && w.day % 2 == 0) producedStone = 1
+
+        var treasury = w.treasury
+        var coinsEmitted = w.coinsEmitted
+        val households = w.households.toMutableList()
+        var dailyTaxIncome = 0
+
+        // Night Market Plaza Law (+1 coin per household) & Protectionism workshop bonus
+        if (plazaLaw == 2) treasury += min(6, households.size)
+        if (extTradeLaw == 2) treasury += 2
+
+        // Collect Property Tax on Lv.2+ estates!
+        if (w.propertyTax > 0 && w.day % 5 == 0) {
+            val estates = households.count { it.houseLevel >= 2 }
+            val pTax = estates * w.propertyTax
+            treasury += pTax
+            dailyTaxIncome += pTax
+        }
+
+        // Guard Service upkeep & Smuggling prevention
+        val guardUpkeep = when (guardLaw) { 1 -> 2; 2 -> 4; else -> 0 }
+        treasury = max(0, treasury - guardUpkeep)
+
+        // Food Subsidy Budget: buys emergency rations if food is tight
+        var bonusSubsidyFood = 0
+        if (w.budget.foodSubsidy >= 30 && w.foodFree < living.size * 2 && treasury >= 6) {
+            treasury -= 6
+            bonusSubsidyFood = 6
+        }
+
+        if (w.era >= 3 && workingAdults.isNotEmpty()) {
+            val regimeTaxMult = when (w.regime) {
+                GovernmentRegime.ASSEMBLY -> 0.90f
+                GovernmentRegime.DYNASTY -> 1.15f
+                else -> 1.0f
+            }
+            val guardStopsSmuggling = guardLaw >= 1 || w.budget.guardDefense >= 25
+            val evasionDiv = if (w.craftTaxRate + w.marketTariffRate >= 30 && !guardStopsSmuggling) 0.75f else 1.0f
+            for (person in workingAdults) {
+                if (w.protestActive && person.trait1 == ResidentTrait.REBEL) continue
+                val wage = 10 + (if (person.masteryXp >= 120) 5 else if (person.masteryXp >= 30) 2 else 0)
+                val exempt = w.exemptVocation != null && person.vocation == w.exemptVocation
+                val rawTax = if (exempt) 0 else ((wage * w.craftTaxRate) / 100f * regimeTaxMult * evasionDiv).toInt()
+                coinsEmitted += wage
+                treasury += rawTax
+                dailyTaxIncome += rawTax
+                val hIdx = households.indexOfFirst { it.id == person.householdId }
+                if (hIdx >= 0) households[hIdx] = households[hIdx].copy(coins = households[hIdx].coins + (wage - rawTax))
+            }
+        }
+
+        val baseXp = 1 + (if (structures.any { (it.type == StructureType.SCHOOL || it.type == StructureType.TRADE_SCHOOL) && it.isComplete }) 1 else 0) +
+            (if (w.budget.healthEducation >= 30) 1 else 0)
+        val movedResidents = moveResidentsDeterministically(w, rng).map { r ->
+            if (!r.isAlive) r else {
+                val extraXp = when {
+                    eduLaw == 1 && r.masteryXp < 30 -> 2
+                    eduLaw == 2 && (r.vocation == Vocation.BUILDER || r.vocation == Vocation.MINER_SMITH || r.vocation == Vocation.HEALER) -> 2
+                    else -> 0
+                }
+                r.copy(
+                    masteryXp = if (r.age >= 13 && r.sickDays == 0) r.masteryXp + baseXp + extraXp else r.masteryXp,
+                    inspiredDays = max(0, r.inspiredDays - 1)
+                )
+            }
+        }
+
+        return SimulationStepResult(
+            w.copy(
+                turnPhase = TurnPhase.DISTRIBUTION,
+                foodFree = min(260, w.foodFree + producedFood + bonusSubsidyFood),
+                waterSupply = producedWater,
+                wood = min(240, w.wood + producedWood),
+                stone = min(240, w.stone + producedStone),
+                herbs = min(80, w.herbs + producedHerbs),
+                metal = min(140, w.metal + producedMetal),
+                tools = min(90, w.tools + producedTools),
+                comfortGoods = min(90, w.comfortGoods + producedComfort),
+                treasury = treasury,
+                coinsEmitted = coinsEmitted,
+                lastSeasonRevenue = w.lastSeasonRevenue + dailyTaxIncome,
+                lastDailyFoodProduced = producedFood + bonusSubsidyFood,
+                households = households,
+                structures = structures,
+                residents = movedResidents
+            )
+        )
+    }
+
+    private fun stepDistribution(w: WorldSnapshot): SimulationStepResult {
+        val unlocked = mutableSetOf<String>()
+        val living = w.livingResidents()
+        val demand = living.size
+        var foodFree = w.foodFree
+        var foodReserve = w.foodReserve
+        val granaryLaw = w.lawOption(MunicipalLaw.GRANARY_RESERVE)
+        val allowReserve = if (w.firstFlood.active) w.firstFlood.decision == "open" || w.firstFlood.decision == "delegated" else granaryLaw >= 1
+
+        val hhList = w.households
+        val hhCount = hhList.size
+        val received = IntArray(hhCount)
+        val fromReserve = IntArray(hhCount)
+        val needs = IntArray(hhCount) { idx -> living.count { it.householdId == hhList[idx].id } }
+        var remainingDemand = needs.sum()
+        var totalDelivered = 0
+        val startOffset = if (hhCount > 0) (w.day - 1) % hhCount else 0
+
+        var safety = 0
+        while (remainingDemand > 0 && (foodFree > 0 || (allowReserve && foodReserve > 0)) && safety < 500) {
+            safety++
+            var progress = false
+            for (step in 0 until hhCount) {
+                val idx = (startOffset + step) % hhCount
+                if (received[idx] < needs[idx]) {
+                    if (foodFree > 0) { foodFree--; received[idx]++; totalDelivered++; remainingDemand--; progress = true }
+                    else if (allowReserve && foodReserve > 0) { foodReserve--; received[idx]++; fromReserve[idx]++; totalDelivered++; remainingDemand--; progress = true }
+                }
+            }
+            if (!progress) break
+        }
+        val totalShortfall = max(0, demand - totalDelivered)
+
+        var treasury = w.treasury
+        var comfort = w.comfortGoods
+        var tools = w.tools
+        var wood = w.wood
+        var stone = w.stone
+        val structures = w.structures.toMutableList()
+        val hasMarket = structures.any { it.type == StructureType.MARKET && it.isComplete && it.ownerCityId == 0 }
+        var upgradedPt: String? = null
+        var upgradedEn: String? = null
+
+        val updatedHouseholds = hhList.mapIndexed { idx, h ->
+            var coins = h.coins
+            var hLevel = h.houseLevel
+            if (!w.firstFlood.active && w.era >= 3 && hasMarket && coins > 12) {
+                if (comfort > 0 && coins >= 16) {
+                    comfort--
+                    coins -= 4
+                    treasury += max(1, (4 * w.marketTariffRate) / 100)
+                }
+                if (hLevel == 1 && coins >= 25 && wood >= 2) {
+                    coins -= 10; treasury += 10; wood -= 2; hLevel = 2
+                    val sIdx = structures.indexOfFirst { it.type == StructureType.HOUSE && it.x == h.homeX && it.y == h.homeY }
+                    if (sIdx >= 0) structures[sIdx] = structures[sIdx].copy(level = 2)
+                    upgradedPt = "${h.name} evoluiu para Casa Caiada (Nv.2)!"
+                    upgradedEn = "${h.name} upgraded to Whitewashed Home (Lv.2)!"
+                } else if (hLevel == 2 && w.era >= 4 && coins >= 60 && stone >= 2 && tools >= 1) {
+                    coins -= 20; treasury += 20; stone -= 2; tools -= 1; hLevel = 3
+                    val sIdx = structures.indexOfFirst { it.type == StructureType.HOUSE && it.x == h.homeX && it.y == h.homeY }
+                    if (sIdx >= 0) structures[sIdx] = structures[sIdx].copy(level = 3)
+                    unlocked += "react_sobrado"
+                    upgradedPt = "${h.name} ergueu um Sobrado Ribeirinho (Nv.3)!"
+                    upgradedEn = "${h.name} built a Two-Story Estate (Lv.3)!"
+                }
+            }
+            h.copy(coins = coins, houseLevel = hLevel, foodReceivedToday = received[idx], foodShortfallToday = max(0, needs[idx] - received[idx]), fromReserveToday = fromReserve[idx])
+        }
+
+        val hasClinic = structures.any { it.type == StructureType.CLINIC && it.isComplete && it.ownerCityId == 0 }
+        val waterOk = w.waterSupply >= demand
+        val festivalBonus = if (w.festivalDaysLeft > 0) 6 else 0
+        val taxMoodDelta = when { w.craftTaxRate <= 5 -> +3; w.craftTaxRate <= 15 -> +1; w.craftTaxRate <= 25 -> -1; w.craftTaxRate <= 30 -> -4; else -> -7 }
+        var herbs = w.herbs
+
+        val updatedResidents = w.residents.map { r ->
+            if (!r.isAlive) r else {
+                val h = updatedHouseholds.find { it.id == r.householdId }
+                val fed = (h?.foodShortfallToday ?: 0) == 0
+                val newFood = if (fed) min(100, r.food + 16) else max(0, r.food - 22)
+                val newWater = if (waterOk) min(100, r.water + 18) else max(0, r.water - 18)
+                var sick = r.sickDays
+                if (sick > 0) {
+                    val healRate = if ((hasClinic && herbs > 0) || w.budget.healthEducation >= 30) { herbs = max(0, herbs - 1); 2 } else 1
+                    sick = max(0, sick - healRate)
+                } else if (!w.firstFlood.active && !w.constitution.peacefulNeeds && (newFood <= 15 || newWater <= 15)) {
+                    sick = 3
+                }
+                val aliveNow = w.constitution.peacefulNeeds || (r.health > 8 || fed)
+                val regimeMood = if (w.regime == GovernmentRegime.ASSEMBLY) 2 else 0
+                val lawMood = (if (w.lawOption(MunicipalLaw.WORK_SHIFT) == 0) 2 else if (w.lawOption(MunicipalLaw.WORK_SHIFT) == 2) -2 else 0) +
+                    (if (w.lawOption(MunicipalLaw.PLAZA_LIFE) == 2) 2 else 0) +
+                    (if (w.lawOption(MunicipalLaw.FOOD_PRIORITY) == 2 && (r.age < 14 || r.age >= 60)) 3 else 0)
+                val budgetMood = if (w.budget.festivals >= 30) 1 else 0
+                val moodShift = (if (fed) 2 else -10) + (if (waterOk) 1 else -6) + taxMoodDelta + festivalBonus + regimeMood + lawMood + budgetMood
+                r.copy(
+                    food = newFood, water = newWater,
+                    health = if (sick > 0) max(35, r.health - 5) else min(100, r.health + 5),
+                    sickDays = sick,
+                    isAlive = aliveNow,
+                    mood = (r.mood + moodShift).coerceIn(10, 100)
+                )
+            }
+        }
+
+        val nextFirstFlood = if (w.firstFlood.active && w.day <= 6) {
+            w.firstFlood.copy(totalDelivered = w.firstFlood.totalDelivered + totalDelivered, totalShortfall = w.firstFlood.totalShortfall + totalShortfall)
+        } else w.firstFlood
+
+        return SimulationStepResult(
+            snapshot = w.copy(
+                turnPhase = TurnPhase.CLOSING,
+                foodFree = foodFree, foodReserve = foodReserve, wood = wood, stone = stone, herbs = herbs, tools = tools, comfortGoods = comfort,
+                treasury = treasury, lastDailyFoodConsumed = demand, households = updatedHouseholds, structures = structures, residents = updatedResidents, firstFlood = nextFirstFlood
+            ),
+            unlockedCodexIds = unlocked, bannerPt = upgradedPt, bannerEn = upgradedEn, soundCue = if (upgradedPt != null) "coin" else null
+        )
+    }
+
+    private fun stepClosing(w: WorldSnapshot, nowMs: Long): SimulationStepResult {
+        val unlocked = mutableSetOf<String>()
+        val vfx = mutableListOf<VfxEvent>()
+        var bannerPt: String? = null
+        var bannerEn: String? = null
+        var cue: String? = null
+
+        val chronicle = w.chronicle.toMutableList()
+        var nextId = w.nextEntityId
+        var trust = w.trust
+        var protest = w.protestActive
+        var era = w.era
+        var treasury = w.treasury
+        var coinsEmitted = w.coinsEmitted
+        var households = w.households.toMutableList()
+        var residents = w.residents.toMutableList()
+        var structures = w.structures.toMutableList()
+        var neighbors = w.neighbors.toMutableList()
+        var territoryR = w.playerTerritoryRadius
+        val specMarks = w.specializationMarks.toMutableMap()
+        var firstFlood = w.firstFlood
+        var paused = w.paused
+        var storyCompleted = w.storyCompleted
+
+        if (firstFlood.active && w.day == 6 && !firstFlood.completed) {
+            firstFlood = firstFlood.copy(completed = true)
+            paused = true
+            val ok = firstFlood.totalShortfall == 0
+            storyCompleted = ok
+            bannerPt = if (ok) "Primeira Cheia superada! 72/72 porções entregues (12 na reserva)." else "Fim do Dia 6: ${firstFlood.totalDelivered} entregues, ${firstFlood.totalShortfall} em falta."
+            bannerEn = if (ok) "First Flood overcome! 72/72 portions delivered (12 in reserve)." else "End of Day 6: ${firstFlood.totalDelivered} delivered, ${firstFlood.totalShortfall} short."
+            cue = if (ok) "era" else "click"
+            chronicle.add(0, ChronicleEntry(nextId++, 6, w.season, w.era, "world", bannerPt, bannerEn, w.plazaX, w.plazaY))
+        }
+
+        val nextDay = w.day + 1
+        val nextSeason = Season.entries[((nextDay - 1) / 15) % 4]
+        val nextYear = 1 + (nextDay - 1) / 60
+        val isNewSeason = nextSeason != w.season
+        val isNewYear = nextYear != w.year
+        val nextFestivalDays = max(0, w.festivalDaysLeft - 1)
+
+        // Autonomous WorldBox-style living expansion! Controlled by constitution.autonomousCities & Dynasty/Migration!
+        val expandPeriod = if (w.regime == GovernmentRegime.DYNASTY) 6 else 8
+        if (!firstFlood.active && w.constitution.autonomousCities && nextDay % expandPeriod == 0) {
+            val rng = DeterministicRng(w.seed + nextDay * 211L)
+            val migLaw = w.lawOption(MunicipalLaw.MIGRATION)
+            val canImmigrate = when (migLaw) {
+                0 -> residents.count { it.isAlive } < 42
+                1 -> residents.count { it.isAlive } < households.size * 5
+                else -> residents.count { it.isAlive } < 32
+            }
+            if (structures.count { it.ownerCityId == 0 } < 42 && households.size < 18) {
+                val spot = findEmptyLandNear(w, structures, w.plazaX, w.plazaY, territoryR - 2, rng)
+                if (spot != null) {
+                    val newType = when (nextDay % 24) {
+                        0 -> StructureType.GARDEN
+                        8 -> StructureType.HOUSE
+                        else -> if (era >= 3) StructureType.WORKSHOP else StructureType.HOUSE
+                    }
+                    structures += Structure(nextId++, newType, spot.first, spot.second, newType.workDays, newType.workDays, builderName = w.cityName, builtDay = nextDay)
+                    if (newType == StructureType.HOUSE) {
+                        val hh = Household(households.size + 1, "Casa ${households.size + 1}", spot.first, spot.second, coins = 10)
+                        households += hh
+                        if (canImmigrate) {
+                            val immigrant = WorldFactory.randomResident(nextId++, hh, rng)
+                            residents += if (migLaw == 2) immigrant.copy(masteryXp = 45) else immigrant
+                        }
+                        territoryR = min(24, territoryR + 1)
+                    }
+                }
+            }
+            neighbors = neighbors.map { city ->
+                if (structures.count { it.ownerCityId == city.id } < 18) {
+                    val spot = findEmptyLandNear(w, structures, city.x, city.y, city.territoryRadius - 1, rng)
+                    if (spot != null) {
+                        val t = if (rng.nextInt(3) == 0) StructureType.GARDEN else StructureType.HOUSE
+                        structures += Structure(nextId++, t, spot.first, spot.second, 2, 2, level = min(3, city.era), builderName = city.name, builtDay = nextDay, ownerCityId = city.id)
+                    }
+                }
+                val cleanCity = if (w.constitution.permanentPeace) city.copy(hasDispute = false) else city
+                cleanCity.copy(
+                    population = min(68, cleanCity.population + rng.nextInt(1, 3)),
+                    territoryRadius = min(20, cleanCity.territoryRadius + if (nextDay % 16 == 0) 1 else 0),
+                    era = min(6, cleanCity.era + if (nextDay % 40 == 0) 1 else 0)
+                )
+            }.toMutableList()
+        }
+
+        val preview = computeTaxPreview(w)
+        if (isNewSeason && !firstFlood.active) {
+            val regimeTrust = when (w.regime) {
+                GovernmentRegime.ASSEMBLY -> +2
+                GovernmentRegime.ELECTED_COUNCIL -> +1
+                GovernmentRegime.DIRECT_ADMIN -> if (w.craftTaxRate >= 20) -1 else 0
+                else -> 0
+            }
+            val delta = preview.estimatedTrustDelta + regimeTrust + (if (w.avgMood() >= 72) 2 else -2)
+            trust = (trust + delta).coerceIn(5, 100)
+            protest = w.craftTaxRate >= 35 || trust < 30
+
+            val extTradeLaw = w.lawOption(MunicipalLaw.EXTERNAL_TRADE)
+            for (n in neighbors) {
+                if (n.hasTradeRoute && !n.isEmbargoed && !n.hasDispute) {
+                    val baseGain = if (structures.any { it.type == StructureType.MONUMENT_BRIDGE && it.isComplete }) 20 else 12
+                    val gain = when {
+                        extTradeLaw == 0 -> baseGain + 4
+                        extTradeLaw == 1 && n.isAllied -> baseGain + 8
+                        extTradeLaw == 2 -> (baseGain * 0.8f).toInt()
+                        else -> baseGain
+                    }
+                    treasury += gain; coinsEmitted += gain
+                }
+            }
+            if (structures.any { (it.type == StructureType.WELL || it.type == StructureType.CISTERN) && it.ownerCityId == 0 }) specMarks[SpecializationBranch.WATER_ENG.name] = min(5, (specMarks[SpecializationBranch.WATER_ENG.name] ?: 0) + 1)
+            if (structures.any { it.type == StructureType.DOCK && it.ownerCityId == 0 }) specMarks[SpecializationBranch.PORTS_RIVER.name] = min(5, (specMarks[SpecializationBranch.PORTS_RIVER.name] ?: 0) + 1)
+            if (structures.any { (it.type == StructureType.WORKSHOP || it.type == StructureType.MINE_FORGE) && it.ownerCityId == 0 }) specMarks[SpecializationBranch.METAL_CRAFT.name] = min(5, (specMarks[SpecializationBranch.METAL_CRAFT.name] ?: 0) + 1)
+            if (structures.any { it.type == StructureType.MARKET && it.ownerCityId == 0 } && treasury > 0) specMarks[SpecializationBranch.TRADE_FINANCE.name] = min(5, (specMarks[SpecializationBranch.TRADE_FINANCE.name] ?: 0) + 1)
+            if (structures.any { (it.type == StructureType.SCHOOL || it.type == StructureType.CLINIC || it.type == StructureType.LIBRARY) && it.ownerCityId == 0 }) specMarks[SpecializationBranch.CARE_WISDOM.name] = min(5, (specMarks[SpecializationBranch.CARE_WISDOM.name] ?: 0) + 1)
+            if (structures.any { (it.type == StructureType.GUARD_POST || it.type == StructureType.PALISADE) && it.ownerCityId == 0 }) specMarks[SpecializationBranch.DEFENSE_ORDER.name] = min(5, (specMarks[SpecializationBranch.DEFENSE_ORDER.name] ?: 0) + 1)
+
+            val newEra = evaluateEraAdvance(w.copy(era = era, treasury = treasury, households = households, trust = trust, structures = structures))
+            if (newEra > era) {
+                era = newEra
+                unlocked += "era_$era"
+                bannerPt = "Nova Era alcançada: ${w.copy(era = era).eraNamePt()}!"
+                bannerEn = "New Era reached: ${w.copy(era = era).eraNameEn()}!"
+                cue = "era"
+                vfx += VfxEvent(nextId++, "festival", w.plazaX.toFloat(), w.plazaY.toFloat(), 6f, nowMs, 2200L)
+                chronicle.add(0, ChronicleEntry(nextId++, nextDay, nextSeason, era, "world", bannerPt, bannerEn, w.plazaX, w.plazaY))
+            }
+        } else if (!firstFlood.active) {
+            val gentleDelta = when { w.craftTaxRate <= 10 && w.avgMood() >= 70 -> 1; w.craftTaxRate >= 35 -> -2; w.craftTaxRate >= 30 -> -1; else -> 0 }
+            trust = (trust + gentleDelta).coerceIn(5, 100)
+            protest = w.craftTaxRate >= 35 || trust < 30
+        }
+
+        if (isNewYear && w.constitution.agingEnabled && !firstFlood.active) {
+            val rng = DeterministicRng(w.seed + nextYear * 997L)
+            if (w.lawOption(MunicipalLaw.SUCCESSION) == 2) treasury += 6
+            residents = residents.map { r ->
+                if (!r.isAlive) r else {
+                    val newAge = r.age + 1
+                    if (newAge >= 84 && rng.nextFloat() < 0.25f) r.copy(age = newAge, isAlive = false)
+                    else r.copy(age = newAge, vocation = if (newAge == 18 && r.vocation == Vocation.NONE) Vocation.GROWER else r.vocation)
+                }
+            }.toMutableList()
+        }
+
+        val candidate = w.copy(
+            day = nextDay, turnPhase = TurnPhase.DAWN, season = nextSeason, year = nextYear, era = era, paused = paused,
+            terrainRevision = if (isNewSeason) w.terrainRevision + 1 else w.terrainRevision,
+            playerTerritoryRadius = territoryR,
+            trust = trust, protestActive = protest, treasury = treasury, coinsEmitted = coinsEmitted,
+            lastSeasonRevenue = if (isNewSeason) 0 else w.lastSeasonRevenue, festivalDaysLeft = nextFestivalDays,
+            specializationMarks = specMarks, households = households, residents = residents, structures = structures, neighbors = neighbors,
+            firstFlood = firstFlood, storyCompleted = storyCompleted, chronicle = chronicle.take(40), nextEntityId = nextId
+        )
+
+        if (!storyCompleted && candidate.storyId != null && candidate.storyId != "first_flood" && evaluateStoryGoal(candidate)) {
+            val meta = LaunchStoryCatalog.stories.find { it.id == candidate.storyId }
+            return SimulationStepResult(
+                candidate.copy(storyCompleted = true),
+                vfx = vfx + VfxEvent(nextId, "festival", candidate.plazaX.toFloat(), candidate.plazaY.toFloat(), 8f, nowMs, 2400L),
+                unlockedCodexIds = unlocked,
+                bannerPt = "História concluída: ${meta?.titlePt ?: ""}!",
+                bannerEn = "Story completed: ${meta?.titleEn ?: ""}!",
+                soundCue = "era"
+            )
+        }
+
+        return SimulationStepResult(candidate, vfx, unlocked, bannerPt, bannerEn, cue)
+    }
+
+    private fun findEmptyLandNear(w: WorldSnapshot, structures: List<Structure>, cx: Int, cy: Int, maxR: Int, rng: DeterministicRng): Pair<Int, Int>? {
+        val r = maxR.coerceIn(3, 18)
+        repeat(18) {
+            val tx = (cx + rng.nextInt(-r, r)).coerceIn(3, WORLD_SIZE - 4)
+            val ty = (cy + rng.nextInt(-r, r)).coerceIn(3, WORLD_SIZE - 4)
+            if (w.elevation[w.idx(tx, ty)] in 2..3 && structures.none { abs(it.x - tx) <= 1 && abs(it.y - ty) <= 1 }) {
+                return tx to ty
+            }
+        }
+        return null
+    }
+
+    fun evaluateStoryGoal(w: WorldSnapshot): Boolean = when (w.storyId) {
+        "first_flood" -> w.firstFlood.completed && w.firstFlood.totalShortfall == 0
+        "two_wells" -> w.structures.count { (it.type == StructureType.WELL || it.type == StructureType.CISTERN) && it.isComplete && it.ownerCityId == 0 } >= 2 && w.day >= 31
+        "two_cities_bridge" -> w.structures.any { (it.type == StructureType.BRIDGE || it.type == StructureType.MONUMENT_BRIDGE) && it.isComplete } && w.neighbors.any { it.hasTradeRoute } && w.neighbors.none { it.hasDispute }
+        "tariff_revolt" -> w.trust >= 70 && w.treasury >= 0
+        "copper_star" -> w.era >= 4 && w.households.size >= 3
+        else -> false
+    }
+
+    private fun evaluateEraAdvance(w: WorldSnapshot): Int {
+        val houses = w.structures.count { it.type == StructureType.HOUSE && it.isComplete && it.ownerCityId == 0 }
+        val hasMarket = w.structures.any { (it.type == StructureType.WORKSHOP || it.type == StructureType.MARKET) && it.isComplete && it.ownerCityId == 0 }
+        val hasForge = w.structures.any { it.type == StructureType.MINE_FORGE && it.isComplete && it.ownerCityId == 0 }
+        val hasClinic = w.structures.any { it.type == StructureType.CLINIC && it.isComplete && it.ownerCityId == 0 }
+        val hasSchool = w.structures.any { (it.type == StructureType.SCHOOL || it.type == StructureType.TRADE_SCHOOL) && it.isComplete && it.ownerCityId == 0 }
+        val hasLibrary = w.structures.any { it.type == StructureType.LIBRARY && it.isComplete && it.ownerCityId == 0 }
+        val hasExternal = w.neighbors.any { it.hasTradeRoute || it.isAllied }
+        return when (w.era) {
+            1 -> if (houses >= 3 && w.foodFree > 0) 2 else 1
+            2 -> if (houses >= 4 && hasMarket) 3 else 2
+            3 -> if (houses >= 5 && (hasForge || w.treasury >= 60)) 4 else 3
+            4 -> if (houses >= 6 && hasClinic && hasSchool && hasExternal) 5 else 4
+            5 -> if (houses >= 7 && hasLibrary && w.trust >= 65) 6 else 5
+            else -> 6
+        }
+    }
+
+    fun decideFirstFlood(w: WorldSnapshot, decision: String): SimulationStepResult {
+        val lawOpt = when (decision) { "open" -> 2; "delegated" -> 1; else -> 0 }
+        val msgPt = when (decision) {
+            "open" -> "Reserva do celeiro aberta para cobrir o déficit de 4 porções/dia."
+            "delegated" -> "Conselho ativou socorro automático da reserva."
+            else -> "Reserva mantida fechada (24 porções preservadas)."
+        }
+        val msgEn = when (decision) {
+            "open" -> "Granary reserve opened to cover the 4 portions/day shortfall."
+            "delegated" -> "Council activated automatic reserve relief."
+            else -> "Reserve kept closed (24 portions preserved)."
+        }
+        val updated = w.copy(
+            paused = false,
+            laws = w.laws + (MunicipalLaw.GRANARY_RESERVE.name to lawOpt),
+            firstFlood = w.firstFlood.copy(decision = decision),
+            chronicle = (listOf(ChronicleEntry(w.nextEntityId, w.day, w.season, w.era, "fiscal", msgPt, msgEn, w.plazaX, w.plazaY)) + w.chronicle).take(40),
+            nextEntityId = w.nextEntityId + 1
+        )
+        return SimulationStepResult(updated, bannerPt = msgPt, bannerEn = msgEn, soundCue = "click")
+    }
+
+    fun applyPower(w: WorldSnapshot, tool: PowerTool, cx: Int, cy: Int, radius: Int, nowMs: Long): SimulationStepResult {
+        if (!w.inBounds(cx, cy)) return SimulationStepResult(w)
+        val elev = w.elevation.copyOf()
+        val biomes = w.biomeIds.copyOf()
+        val moist = w.moisture.copyOf()
+        val ore = w.oreRichness.copyOf()
+        val fire = w.fireTimer.copyOf()
+        val flood = w.floodTimer.copyOf()
+        val frost = w.frostTimer.copyOf()
+        val fauna = w.faunaKind.copyOf()
+        var residents = w.residents.toMutableList()
+        var households = w.households.toMutableList()
+        var structures = w.structures.toMutableList()
+        var neighbors = w.neighbors.toMutableList()
+        var trust = w.trust
+        var nextId = w.nextEntityId
+        val unlocked = mutableSetOf<String>()
+        val chronicle = w.chronicle.toMutableList()
+
+        val r = radius.coerceIn(0, 9)
+        val targetElev = elev[w.idx(cx, cy)]
+        var vfxKind = "sculpt"
+        var sound = "click"
+        var toastPt: String? = null
+        var toastEn: String? = null
+
+        fun forEachInBrush(block: (Int, Int, Int) -> Unit) {
+            for (dy in -r..r) {
+                for (dx in -r..r) {
+                    if (dx * dx + dy * dy <= r * r + 1) {
+                        val x = cx + dx
+                        val y = cy + dy
+                        if (w.inBounds(x, y)) block(x, y, w.idx(x, y))
+                    }
+                }
+            }
+        }
+
+        when (tool) {
+            PowerTool.RAISE_TERRAIN -> forEachInBrush { _, _, i ->
+                elev[i] = min(5, elev[i] + 1)
+                if (elev[i] >= 4) biomes[i] = Biome.ROCKY_HIGHLAND.id
+                else if (elev[i] == 2 && biomes[i] == Biome.COAST_MANGROVE.id) biomes[i] = Biome.MEADOW.id
+            }
+            PowerTool.LOWER_TERRAIN -> forEachInBrush { _, _, i ->
+                elev[i] = max(0, elev[i] - 1)
+                if (elev[i] <= 1) biomes[i] = Biome.COAST_MANGROVE.id
+            }
+            PowerTool.FLATTEN_TERRACE -> forEachInBrush { _, _, i -> elev[i] = targetElev.coerceAtLeast(2) }
+            PowerTool.DIG_CANAL -> {
+                vfxKind = "flood"; sound = "rain"
+                forEachInBrush { _, _, i -> elev[i] = 1; biomes[i] = Biome.COAST_MANGROVE.id; moist[i] = 100; fire[i] = 0 }
+            }
+            PowerTool.OPEN_SPRING -> {
+                vfxKind = "rain"; sound = "rain"
+                elev[w.idx(cx, cy)] = 1
+                forEachInBrush { _, _, i -> moist[i] = 100 }
+                toastPt = "Nascente aberta — terra umedecida!"; toastEn = "Fresh spring opened!"
+            }
+            PowerTool.BUILD_LEVEE_BRUSH -> forEachInBrush { x, y, i ->
+                if (elev[i] == 2 && structures.none { it.x == x && it.y == y }) {
+                    structures += Structure(nextId++, StructureType.LEVEE, x, y, 2, 2, builderName = w.cityName, builtDay = w.day)
+                    flood[i] = 0
+                }
+            }
+            PowerTool.BIOME_FLOODPLAIN -> forEachInBrush { _, _, i -> if (elev[i] >= 2) { biomes[i] = Biome.FLOODPLAIN.id; moist[i] = max(moist[i], 75) } }
+            PowerTool.BIOME_MEADOW -> forEachInBrush { _, _, i -> if (elev[i] >= 2) biomes[i] = Biome.MEADOW.id }
+            PowerTool.BIOME_FOREST -> forEachInBrush { _, _, i -> if (elev[i] >= 2) biomes[i] = Biome.DENSE_FOREST.id }
+            PowerTool.BIOME_ORCHARD -> forEachInBrush { _, _, i -> if (elev[i] >= 2) biomes[i] = Biome.ORCHARD.id }
+            PowerTool.BIOME_HIGHLAND -> forEachInBrush { _, _, i -> if (elev[i] >= 2) { biomes[i] = Biome.ROCKY_HIGHLAND.id; elev[i] = max(elev[i], 4) } }
+            PowerTool.BIOME_MARSH -> forEachInBrush { _, _, i -> if (elev[i] >= 2) { biomes[i] = Biome.MARSH.id; moist[i] = 90 } }
+            PowerTool.BIOME_COAST -> forEachInBrush { _, _, i -> biomes[i] = Biome.COAST_MANGROVE.id }
+            PowerTool.BIOME_STEPPE -> forEachInBrush { _, _, i -> if (elev[i] >= 2) { biomes[i] = Biome.ARID_STEPPE.id; moist[i] = 20 } }
+            PowerTool.SPAWN_FISH -> { vfxKind = "rain"; forEachInBrush { _, _, i -> if (elev[i] <= 1) fauna[i] = 1 } }
+            PowerTool.SPAWN_POLLINATORS -> { vfxKind = "sun"; forEachInBrush { _, _, i -> if (elev[i] >= 2) fauna[i] = 2 } }
+            PowerTool.SPAWN_BOARS -> { vfxKind = "sculpt"; forEachInBrush { _, _, i -> if (elev[i] >= 2 && fauna[i] == 0) fauna[i] = 3 } }
+            PowerTool.FERTILE_RAIN -> {
+                vfxKind = "rain"; sound = "rain"
+                var quenched = false
+                forEachInBrush { _, _, i ->
+                    if (fire[i] > 0 || moist[i] < 35) quenched = true
+                    fire[i] = 0; moist[i] = min(100, moist[i] + 45)
+                    if (elev[i] >= 2 && biomes[i] == Biome.ARID_STEPPE.id) biomes[i] = Biome.MEADOW.id
+                }
+                if (quenched) unlocked += "react_rain_fire"
+            }
+            PowerTool.GOLDEN_SUN -> {
+                vfxKind = "sun"; sound = "heal"
+                forEachInBrush { _, _, i -> frost[i] = 0 }
+                residents = residents.map { res -> if (abs(res.worldX - cx) <= r + 4 && abs(res.worldY - cy) <= r + 4) res.copy(mood = min(100, res.mood + 15)) else res }.toMutableList()
+            }
+            PowerTool.PURE_SPRING -> {
+                vfxKind = "heal"; sound = "heal"
+                forEachInBrush { _, _, i -> if (fauna[i] == 3) fauna[i] = 0; moist[i] = max(moist[i], 65) }
+                residents = residents.map { res -> if (abs(res.worldX - cx) <= r + 5 && abs(res.worldY - cy) <= r + 5) res.copy(sickDays = 0, health = 100, water = 100) else res }.toMutableList()
+            }
+            PowerTool.DROUGHT -> { vfxKind = "sun"; sound = "storm"; forEachInBrush { _, _, i -> moist[i] = 8 } }
+            PowerTool.MONSOON_FLOOD -> { vfxKind = "flood"; sound = "storm"; forEachInBrush { _, _, i -> if (elev[i] <= 2) flood[i] = 4 } }
+            PowerTool.LIGHTNING -> { vfxKind = "lightning"; sound = "storm"; val i = w.idx(cx, cy); if (elev[i] >= 2) fire[i] = 5 }
+            PowerTool.FROST -> { vfxKind = "frost"; sound = "storm"; forEachInBrush { _, _, i -> if (elev[i] >= 2) frost[i] = 4 } }
+            PowerTool.EARTHQUAKE -> {
+                vfxKind = "quake"; sound = "storm"
+                forEachInBrush { _, _, i -> if (elev[i] >= 2) { elev[i] = min(5, elev[i] + 1); ore[i] = min(3, ore[i] + 1); biomes[i] = Biome.ROCKY_HIGHLAND.id } }
+            }
+            PowerTool.ORE_METEORITE -> {
+                vfxKind = "meteor"; sound = "storm"; unlocked += "react_meteor_forge"
+                for (dy in -3..3) for (dx in -3..3) {
+                    val tx = cx + dx; val ty = cy + dy
+                    if (w.inBounds(tx, ty) && dx * dx + dy * dy <= 9) {
+                        val idx = w.idx(tx, ty)
+                        elev[idx] = if (dx * dx + dy * dy <= 1) max(2, elev[idx] - 1) else min(4, max(3, elev[idx]))
+                        biomes[idx] = Biome.ROCKY_HIGHLAND.id; ore[idx] = 3; fire[idx] = 3
+                    }
+                }
+                toastPt = "Meteorito de Cobre atingiu o mapa! Rica jazida criada!"
+                toastEn = "Copper Meteorite struck! Rich ore crater created!"
+                chronicle.add(0, ChronicleEntry(nextId++, w.day, w.season, w.era, "world", toastPt, toastEn, cx, cy))
+            }
+            PowerTool.FOUND_KINGDOM -> {
+                if (elev[w.idx(cx, cy)] <= 1) {
+                    return SimulationStepResult(w, bannerPt = "Toque em terra firme para fundar um reino!", bannerEn = "Tap dry land to found a kingdom!")
+                }
+                vfxKind = "festival"; sound = "era"
+                val names = listOf("Vila Bruma", "Cais Dourado", "Ilha Serena", "Vale do Sol", "Ponte Nova", "Costa Verde", "Pedra Viva")
+                val name = names.firstOrNull { n -> neighbors.none { it.name == n } } ?: "Reino ${neighbors.size + 1}"
+                val palette = listOf(0xFF7C3AEDL, 0xFF2563EBL, 0xFFD97706L, 0xFFDC2626L, 0xFF059669L, 0xFFDB2777L)
+                val cId = nextId++
+                neighbors += NeighborCity(cId, name, cx, cy, era = 2, population = 14, territoryRadius = 10, relation = 20, bannerColorHex = palette[neighbors.size % palette.size])
+                structures += Structure(nextId++, StructureType.PLAZA, cx, cy, 1, 1, builderName = name, builtDay = w.day, ownerCityId = cId)
+                listOf(-2 to 0, 2 to 0, 0 to 2).forEach { (dx, dy) ->
+                    val hx = (cx + dx).coerceIn(2, WORLD_SIZE - 3); val hy = (cy + dy).coerceIn(2, WORLD_SIZE - 3)
+                    if (elev[w.idx(hx, hy)] >= 2) structures += Structure(nextId++, StructureType.HOUSE, hx, hy, 2, 2, builderName = name, builtDay = w.day, ownerCityId = cId)
+                }
+                toastPt = "Novo Reino fundado: $name!"
+                toastEn = "New Kingdom founded: $name!"
+                chronicle.add(0, ChronicleEntry(nextId++, w.day, w.season, w.era, "diplomacy", toastPt, toastEn, cx, cy))
+            }
+            PowerTool.SPAWN_RESIDENT -> {
+                vfxKind = "inspire"; sound = "heal"
+                val rng = DeterministicRng(nowMs xor nextId.toLong())
+                if (households.isEmpty()) {
+                    val h = Household(1, "Casa Nova", cx, cy, coins = 12)
+                    households += h
+                    structures += Structure(nextId++, StructureType.HOUSE, cx, cy, 2, 2, builderName = w.cityName)
+                }
+                val hh = households[rng.nextInt(households.size)]
+                val newcomer = WorldFactory.randomResident(nextId++, hh, rng).copy(worldX = cx.toFloat(), worldY = cy.toFloat())
+                residents += newcomer
+                toastPt = "${newcomer.name} chegou ao vale!"; toastEn = "${newcomer.name} arrived!"
+            }
+            PowerTool.INSPIRE_IDEA -> {
+                vfxKind = "inspire"; sound = "era"
+                residents = residents.map { res -> if (abs(res.worldX - cx) <= r + 5 && abs(res.worldY - cy) <= r + 5) res.copy(masteryXp = res.masteryXp + 30, mood = min(100, res.mood + 20), inspiredDays = 4) else res }.toMutableList()
+                toastPt = "Inspiração lançada! +30 maestria!"; toastEn = "Inspiration cast! +30 mastery!"
+            }
+            PowerTool.HEAL_VIGOR -> {
+                vfxKind = "heal"; sound = "heal"
+                residents = residents.map { res -> if (abs(res.worldX - cx) <= r + 5 && abs(res.worldY - cy) <= r + 5) res.copy(sickDays = 0, health = 100, food = 100, water = 100, rest = 100, mood = min(100, res.mood + 12)) else res }.toMutableList()
+            }
+            PowerTool.BOND_FRIENDSHIP -> { vfxKind = "heal"; sound = "heal"; trust = min(100, trust + 6) }
+            PowerTool.GOLDEN_PEACE -> {
+                vfxKind = "peace"; sound = "era"; unlocked += "react_golden_peace"; trust = min(100, trust + 12)
+                neighbors = neighbors.map { it.copy(hasDispute = false, isEmbargoed = false, relation = min(100, it.relation + 25)) }.toMutableList()
+                toastPt = "Paz Dourada selada entre todos os reinos!"; toastEn = "Golden Peace sealed across all kingdoms!"
+                chronicle.add(0, ChronicleEntry(nextId++, w.day, w.season, w.era, "diplomacy", toastPt, toastEn, cx, cy))
+            }
+            PowerTool.SPARK_DISPUTE -> {
+                if (w.constitution.permanentPeace) {
+                    return SimulationStepResult(
+                        w,
+                        bannerPt = "Paz Permanente ativa! Desative na Constituição (Gov & $) para iniciar guerras.",
+                        bannerEn = "Permanent Peace is active! Disable it in Constitution (Gov & $) to spark wars."
+                    )
+                }
+                vfxKind = "lightning"; sound = "storm"
+                val nearestIdx = neighbors.indices.minByOrNull { idx -> abs(neighbors[idx].x - cx) + abs(neighbors[idx].y - cy) }
+                if (nearestIdx != null) {
+                    neighbors[nearestIdx] = neighbors[nearestIdx].copy(hasDispute = true, isAllied = false, relation = max(-100, neighbors[nearestIdx].relation - 40))
+                    toastPt = "Guerra fronteiriça acesa contra ${neighbors[nearestIdx].name}!"
+                    toastEn = "Border war sparked against ${neighbors[nearestIdx].name}!"
+                }
+            }
+        }
+
+        val emitted = VfxEvent(nextId++, vfxKind, cx.toFloat(), cy.toFloat(), max(2f, r.toFloat()), nowMs)
+        return SimulationStepResult(
+            snapshot = w.copy(
+                terrainRevision = w.terrainRevision + 1,
+                elevation = elev, biomeIds = biomes, moisture = moist, oreRichness = ore,
+                fireTimer = fire, floodTimer = flood, frostTimer = frost, faunaKind = fauna,
+                residents = residents, households = households, structures = structures, neighbors = neighbors,
+                trust = trust, powersUsedCount = w.powersUsedCount + 1, chronicle = chronicle.take(40), nextEntityId = nextId
+            ),
+            vfx = listOf(emitted), unlockedCodexIds = unlocked, bannerPt = toastPt, bannerEn = toastEn, soundCue = sound
+        )
+    }
+
+    fun placeStructure(w: WorldSnapshot, type: StructureType, x: Int, y: Int, nowMs: Long): SimulationStepResult {
+        if (!w.inBounds(x, y)) return SimulationStepResult(w)
+        val isWater = w.elevation[w.idx(x, y)] <= 1
+        if (type.onWater && !isWater) return SimulationStepResult(w, bannerPt = "${type.namePt} deve ficar sobre a água.", bannerEn = "${type.nameEn} must be placed on water.")
+        if (!type.onWater && isWater) return SimulationStepResult(w, bannerPt = "Escolha terra firme para ${type.namePt}.", bannerEn = "Pick dry land for ${type.nameEn}.")
+        if (w.structures.any { it.x == x && it.y == y }) return SimulationStepResult(w, bannerPt = "Lote já ocupado.", bannerEn = "Tile already occupied.")
+        val freeBuild = w.mode == GameMode.FREE_SANDBOX
+        if (!freeBuild && (type.era > w.era || w.wood < type.wood || w.stone < type.stone || w.metal < type.metal || w.tools < type.tools || w.treasury < type.coins)) {
+            return SimulationStepResult(w, bannerPt = "Requer Era ${type.era} ou mais recursos.", bannerEn = "Requires Era ${type.era} or more resources.")
+        }
+
+        var nextId = w.nextEntityId
+        val builder = w.livingResidents().firstOrNull { it.vocation == Vocation.BUILDER }?.name ?: w.cityName
+        val newStructure = Structure(nextId++, type, x, y, if (freeBuild) type.workDays else 1, type.workDays, builderName = builder, builtDay = w.day)
+        val households = w.households.toMutableList()
+        if (type == StructureType.HOUSE) households += Household(households.size + 1, "Casa ${households.size + 1}", x, y, coins = 10)
+        val unlocked = if (type.isMonument) setOf("react_monument") else emptySet()
+        val chronicle = (listOf(ChronicleEntry(nextId++, w.day, w.season, w.era, "world", "${type.namePt} erguida em ($x, $y).", "${type.nameEn} built at ($x, $y).", x, y)) + w.chronicle).take(40)
+
+        return SimulationStepResult(
+            snapshot = w.copy(
+                wood = if (freeBuild) w.wood else w.wood - type.wood,
+                stone = if (freeBuild) w.stone else w.stone - type.stone,
+                metal = if (freeBuild) w.metal else w.metal - type.metal,
+                tools = if (freeBuild) w.tools else w.tools - type.tools,
+                treasury = if (freeBuild) w.treasury else w.treasury - type.coins,
+                households = households,
+                structures = w.structures + newStructure,
+                buildingsPlacedCount = w.buildingsPlacedCount + 1,
+                chronicle = chronicle,
+                nextEntityId = nextId
+            ),
+            vfx = listOf(VfxEvent(nextId, if (type.isMonument) "festival" else "sculpt", x.toFloat(), y.toFloat(), if (type.isMonument) 5f else 2f, nowMs)),
+            unlockedCodexIds = unlocked,
+            bannerPt = if (type.isMonument) "Grande Monumento: ${type.namePt}!" else "${type.namePt} construída!",
+            bannerEn = if (type.isMonument) "Great Monument: ${type.nameEn}!" else "${type.nameEn} built!",
+            soundCue = if (type.isMonument) "era" else "click"
+        )
+    }
+
+    fun holdFestival(w: WorldSnapshot, kind: String, nowMs: Long): SimulationStepResult {
+        val costCoins = if (kind == "waters") 15 else 20
+        val costFood = if (kind == "waters") 12 else 18
+        val free = w.mode == GameMode.FREE_SANDBOX
+        if (!free && (w.treasury < costCoins || w.foodFree < costFood)) {
+            return SimulationStepResult(w, bannerPt = "Requer $costCoins moedas e $costFood porções.", bannerEn = "Requires $costCoins coins and $costFood food.")
+        }
+        val titlePt = if (kind == "waters") "Festival das Águas" else "Grande Feira da Colheita"
+        val titleEn = if (kind == "waters") "Waters Festival" else "Grand Harvest Fair"
+        val updated = w.copy(
+            treasury = if (free) w.treasury else w.treasury - costCoins,
+            foodFree = if (free) w.foodFree else w.foodFree - costFood,
+            trust = min(100, w.trust + 10),
+            protestActive = false,
+            festivalDaysLeft = 4,
+            festivalNamePt = titlePt,
+            festivalNameEn = titleEn,
+            residents = w.residents.map { it.copy(mood = min(100, it.mood + 20)) },
+            chronicle = (listOf(ChronicleEntry(w.nextEntityId, w.day, w.season, w.era, "fiscal", "$titlePt iluminou a cidade e o rio!", "$titleEn lit up the city and river!", w.plazaX, w.plazaY)) + w.chronicle).take(40),
+            nextEntityId = w.nextEntityId + 1
+        )
+        return SimulationStepResult(updated, listOf(VfxEvent(updated.nextEntityId, "festival", w.plazaX.toFloat(), w.plazaY.toFloat(), 8f, nowMs, 2400L)), setOf("react_festival_heal"), "$titlePt começou!", "$titleEn started!", "festival")
+    }
+
+    fun resolveAudience(w: WorldSnapshot, optionId: String, nowMs: Long): SimulationStepResult {
+        val aud = w.activeAudience ?: return SimulationStepResult(w)
+        var treasury = w.treasury; var wood = w.wood; var stone = w.stone; var food = w.foodFree; var trust = w.trust; var tariff = w.marketTariffRate
+        val spec = w.specializationMarks.toMutableMap()
+        val msgPt: String; val msgEn: String
+        when (optionId) {
+            "accept" -> {
+                when (aud.id) {
+                    "guild_dock" -> { tariff = 0; wood += 20; trust = min(100, trust + 6) }
+                    "forge_bellows" -> { treasury = max(0, treasury - 25); spec[SpecializationBranch.METAL_CRAFT.name] = min(5, (spec[SpecializationBranch.METAL_CRAFT.name] ?: 0) + 1); trust = min(100, trust + 4) }
+                    else -> { food = max(0, food - 12); trust = min(100, trust + 8); stone += 10 }
+                }
+                msgPt = "Audiência aprovada: ${aud.titlePt}."; msgEn = "Audience approved: ${aud.titleEn}."
+            }
+            "compromise" -> { wood += 8; trust = min(100, trust + 3); msgPt = "Acordo firmado em '${aud.titlePt}'."; msgEn = "Compromise reached on '${aud.titleEn}'." }
+            else -> { trust = max(10, trust - 4); treasury += 8; msgPt = "Pedido recusado em '${aud.titlePt}'."; msgEn = "Request declined in '${aud.titleEn}'." }
+        }
+        val updated = w.copy(activeAudience = null, treasury = treasury, wood = wood, stone = stone, foodFree = food, trust = trust, marketTariffRate = tariff, specializationMarks = spec, chronicle = (listOf(ChronicleEntry(w.nextEntityId, w.day, w.season, w.era, "fiscal", msgPt, msgEn, w.plazaX, w.plazaY)) + w.chronicle).take(40), nextEntityId = w.nextEntityId + 1)
+        return SimulationStepResult(updated, listOf(VfxEvent(updated.nextEntityId, "inspire", w.plazaX.toFloat(), w.plazaY.toFloat(), 4f, nowMs)), bannerPt = msgPt, bannerEn = msgEn, soundCue = "coin")
+    }
+
+    fun performResidentAction(w: WorldSnapshot, residentId: Int, action: String, nowMs: Long): SimulationStepResult {
+        val target = w.residents.find { it.id == residentId } ?: return SimulationStepResult(w)
+        var treasury = w.treasury
+        val households = w.households.toMutableList()
+        var vfxKind = "inspire"; var sound = "heal"; var msgPt = ""; var msgEn = ""
+        val updatedResidents = w.residents.map { r ->
+            if (r.id != residentId) r else when (action) {
+                "inspire" -> { msgPt = "${r.name} inspirado (+30 maestria)!"; msgEn = "${r.name} inspired (+30 mastery)!"; r.copy(masteryXp = r.masteryXp + 30, mood = min(100, r.mood + 20), inspiredDays = 4) }
+                "heal" -> { vfxKind = "heal"; msgPt = "${r.name} curado!"; msgEn = "${r.name} healed!"; r.copy(sickDays = 0, health = 100, food = 100, water = 100, rest = 100, mood = min(100, r.mood + 10)) }
+                "grant" -> {
+                    vfxKind = "sculpt"; sound = "coin"
+                    val gift = if (w.mode == GameMode.FREE_SANDBOX) 15 else min(10, treasury)
+                    if (gift > 0) {
+                        if (w.mode != GameMode.FREE_SANDBOX) treasury -= gift
+                        val hIdx = households.indexOfFirst { it.id == r.householdId }
+                        if (hIdx >= 0) households[hIdx] = households[hIdx].copy(coins = households[hIdx].coins + gift)
+                        msgPt = "Auxílio de $$gift entregue!"; msgEn = "Grant of $$gift delivered!"
+                        r.copy(mood = min(100, r.mood + 14))
+                    } else r
+                }
+                "favorite" -> { sound = "click"; r.copy(favorited = !r.favorited) }
+                "order_work" -> { sound = "click"; msgPt = "Ordem direta enviada a ${r.name}."; msgEn = "Direct order sent to ${r.name}."; r.copy(activeOrder = "Obras", orderTargetX = w.plazaX, orderTargetY = w.plazaY, targetX = w.plazaX.toFloat(), targetY = w.plazaY.toFloat()) }
+                else -> r
+            }
+        }
+        val updated = w.copy(treasury = treasury, households = households, residents = updatedResidents)
+        val emitted = if (action in listOf("inspire", "heal", "grant")) listOf(VfxEvent(w.nextEntityId, vfxKind, target.worldX, target.worldY, 2.5f, nowMs)) else emptyList()
+        return SimulationStepResult(updated, emitted, bannerPt = msgPt.ifBlank { null }, bannerEn = msgEn.ifBlank { null }, soundCue = sound)
+    }
+
+    fun performDiplomacyAction(w: WorldSnapshot, cityId: Int, action: String, nowMs: Long): SimulationStepResult {
+        val idx = w.neighbors.indexOfFirst { it.id == cityId }
+        if (idx < 0) return SimulationStepResult(w)
+        val city = w.neighbors[idx]
+        val list = w.neighbors.toMutableList()
+        var treasury = w.treasury
+        val unlocked = mutableSetOf<String>()
+        var msgPt = ""; var msgEn = ""
+        when (action) {
+            "trade" -> {
+                val toggle = !city.hasTradeRoute
+                val escrow = if (toggle) min(10, treasury) else 0
+                if (toggle) treasury -= escrow else treasury += city.tradeEscrowCoins
+                list[idx] = city.copy(hasTradeRoute = toggle, tradeEscrowCoins = escrow, isEmbargoed = false, relation = min(100, city.relation + if (toggle) 12 else -4))
+                msgPt = if (toggle) "Rota comercial aberta com ${city.name}!" else "Rota encerrada."
+                msgEn = if (toggle) "Trade route opened with ${city.name}!" else "Route closed."
+            }
+            "alliance" -> { unlocked += "react_golden_peace"; list[idx] = city.copy(isAllied = true, hasDispute = false, isEmbargoed = false, relation = min(100, city.relation + 25)); msgPt = "Aliança selada com ${city.name}!"; msgEn = "Alliance sealed with ${city.name}!" }
+            "marriage" -> { list[idx] = city.copy(dynasticTie = true, relation = min(100, city.relation + 20)); msgPt = "Laço dinástico com ${city.name}!"; msgEn = "Dynastic tie with ${city.name}!" }
+            "embargo" -> { val emb = !city.isEmbargoed; if (emb) treasury += city.tradeEscrowCoins; list[idx] = city.copy(isEmbargoed = emb, hasTradeRoute = if (emb) false else city.hasTradeRoute, tradeEscrowCoins = 0, relation = max(-100, city.relation - 18)); msgPt = if (emb) "Embargo a ${city.name}." else "Embargo encerrado."; msgEn = if (emb) "Embargo on ${city.name}." else "Embargo lifted." }
+            "truce" -> { unlocked += "react_golden_peace"; list[idx] = city.copy(hasDispute = false, relation = min(100, city.relation + 18)); msgPt = "Trégua assinada com ${city.name}!"; msgEn = "Truce signed with ${city.name}!" }
+        }
+        val updated = w.copy(treasury = treasury, neighbors = list, chronicle = (listOf(ChronicleEntry(w.nextEntityId, w.day, w.season, w.era, "diplomacy", msgPt, msgEn, city.x, city.y)) + w.chronicle).take(40), nextEntityId = w.nextEntityId + 1)
+        return SimulationStepResult(updated, listOf(VfxEvent(updated.nextEntityId, "peace", city.x.toFloat(), city.y.toFloat(), 5f, nowMs)), unlocked, msgPt, msgEn, "coin")
+    }
+
+    fun foundNeighborColony(w: WorldSnapshot, nowMs: Long): SimulationStepResult {
+        val rng = DeterministicRng(w.seed + w.neighbors.size * 137L + w.day)
+        var bx = 72; var by = 68
+        for (attempt in 0..100) {
+            val tx = rng.nextInt(10, WORLD_SIZE - 11); val ty = rng.nextInt(10, WORLD_SIZE - 11)
+            if (w.elevation[w.idx(tx, ty)] in 2..3 && abs(tx - w.plazaX) + abs(ty - w.plazaY) >= 22 && w.neighbors.none { abs(it.x - tx) + abs(it.y - ty) < 18 }) {
+                bx = tx; by = ty; break
+            }
+        }
+        return applyPower(w, PowerTool.FOUND_KINGDOM, bx, by, 1, nowMs)
+    }
+
+    private fun generateContextualAudience(w: WorldSnapshot, rng: DeterministicRng): AudienceEvent {
+        val speaker = w.livingResidents().firstOrNull()?.name ?: "Lia Moura"
+        return when (rng.nextInt(3)) {
+            0 -> AudienceEvent("guild_dock", speaker, "Guilda dos Barqueiros", "Boaters Guild", "Isenção no Cais por Madeira", "Dock Tariff Break for Timber", "Os barqueiros trazem +20 madeira se a Tarifa cair para 0%.", "Boaters offer +20 wood if Market Tariff drops to 0%.", options = listOf(AudienceOption("accept", "Aceitar (+20 Mad)", "Accept (+20 Wood)", "Tarifa → 0% · +6 Confiança", "Tariff → 0% · +6 Trust"), AudienceOption("compromise", "Meio-termo (+8 Mad)", "Compromise (+8 Wood)", "Mantém tarifa · +3 Confiança", "Keep tariff · +3 Trust"), AudienceOption("deny", "Recusar", "Decline", "+8$ · -4 Confiança", "+8$ · -4 Trust")))
+            1 -> AudienceEvent("forge_bellows", speaker, "Mestre da Forja", "Master Smith", "Fole Hidráulico Experimental", "Experimental Water Bellows", "Pede 25 moedas do cofre para acelerar Metal & Ofícios.", "Requests 25 treasury coins to boost Metal & Crafts.", options = listOf(AudienceOption("accept", "Financiar (-25$)", "Fund (-25$)", "+1 Marca Metal & Ofícios", "+1 Metal & Crafts Mark"), AudienceOption("compromise", "Apoiar parcial", "Partial support", "+3 Confiança", "+3 Trust"), AudienceOption("deny", "Guardar cofre", "Save coins", "+8$ · -4 Confiança", "+8$ · -4 Trust")))
+            else -> AudienceEvent("refugee_caravan", "Caravana do Sul", "Viajantes da Seca", "Drought Travelers", "Acolhimento na Margem", "Shelter on the Bank", "Viajantes oferecem 10 pedras em troca de 12 porções de comida.", "Travelers offer 10 stone in exchange for 12 portions of food.", options = listOf(AudienceOption("accept", "Acolher (-12 Comida)", "Welcome (-12 Food)", "+10 Pedra · +8 Confiança", "+10 Stone · +8 Trust"), AudienceOption("compromise", "Troca parcial", "Partial trade", "+8 Madeira · +3 Confiança", "+8 Wood · +3 Trust"), AudienceOption("deny", "Fechar portões", "Close gates", "+8$ · -4 Confiança", "+8$ · -4 Trust")))
+        }
+    }
+
+    private fun moveResidentsDeterministically(w: WorldSnapshot, rng: DeterministicRng): List<Resident> {
+        val workTargets = w.structures.filter { it.isComplete && it.ownerCityId == 0 && it.type != StructureType.ROAD }
+        return w.residents.map { r ->
+            if (!r.isAlive) r else {
+                val home = w.households.find { it.id == r.householdId }
+                val dest = when {
+                    r.sickDays > 0 && home != null -> home.homeX.toFloat() to home.homeY.toFloat()
+                    r.orderTargetX != null && r.orderTargetY != null -> r.orderTargetX.toFloat() to r.orderTargetY.toFloat()
+                    w.protestActive && r.trait1 == ResidentTrait.REBEL -> w.plazaX.toFloat() to w.plazaY.toFloat()
+                    workTargets.isNotEmpty() -> {
+                        val pick = workTargets[(r.id + w.day) % workTargets.size]
+                        (pick.x + (rng.nextFloat() - 0.5f) * 1.4f) to (pick.y + (rng.nextFloat() - 0.5f) * 1.4f)
+                    }
+                    else -> w.plazaX.toFloat() to w.plazaY.toFloat()
+                }
+                r.copy(worldX = r.worldX + (dest.first - r.worldX) * 0.42f, worldY = r.worldY + (dest.second - r.worldY) * 0.42f, targetX = dest.first, targetY = dest.second)
+            }
+        }
+    }
+}
