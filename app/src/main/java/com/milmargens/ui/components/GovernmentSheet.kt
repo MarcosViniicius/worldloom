@@ -323,24 +323,46 @@ fun GovernmentSheet(
                                             color = if (city.relation >= 20) c.sucesso else if (city.relation < 0) c.erro else c.ouro
                                         )
                                     }
-                                    Text(tr(lang, city.specialtyPt, city.specialtyEn), style = MaterialTheme.typography.bodySmall, color = c.tintaMuted)
+                                    Text(
+                                        text = "Era ${city.era} · ${city.population} ${tr(lang, "hab", "pop")} · $${city.treasury} · ${tr(lang, city.specialtyPt, city.specialtyEn)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = c.tintaMuted
+                                    )
                                     Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         FilledTonalButton(onClick = { onDiplomacyAction(city.id, "trade") }) {
-                                            Text(if (city.hasTradeRoute) tr(lang, "Encerrar Rota", "End Trade") else tr(lang, "Rota Comercial", "Trade Route"))
+                                            Text(if (city.hasTradeRoute) tr(lang, "Encerrar Frota", "End Fleet") else tr(lang, "Frota Comercial", "Trade Fleet"))
                                         }
                                         FilledTonalButton(onClick = { onDiplomacyAction(city.id, "alliance") }) {
                                             Text(if (city.isAllied) tr(lang, "Aliados ★", "Allied ★") else tr(lang, "Aliança", "Alliance"))
                                         }
                                         FilledTonalButton(onClick = { onDiplomacyAction(city.id, "marriage") }) {
-                                            Text(tr(lang, "Laço Dinástico", "Dynastic Tie"))
+                                            Text(if (city.dynasticTie) tr(lang, "União ✓", "United ✓") else tr(lang, "Casamento", "Marriage"))
+                                        }
+                                        if (!city.jointBridgeBuilt) {
+                                            FilledTonalButton(onClick = { onDiplomacyAction(city.id, "joint_bridge") }) {
+                                                Text(tr(lang, "Ponte Conjunta", "Joint Bridge"))
+                                            }
+                                        }
+                                        if (city.isAllied && !city.federationMember) {
+                                            Button(onClick = { onDiplomacyAction(city.id, "federation") }, colors = ButtonDefaults.buttonColors(containerColor = c.acao)) {
+                                                Text(tr(lang, "Federação (E5)", "Federation (E5)"))
+                                            }
                                         }
                                         if (city.hasDispute) {
                                             Button(onClick = { onDiplomacyAction(city.id, "truce") }, colors = ButtonDefaults.buttonColors(containerColor = c.ouro)) {
-                                                Text(tr(lang, "Trégua", "Truce"))
+                                                Text(tr(lang, "Assinar Trégua", "Sign Truce"))
                                             }
                                         } else {
                                             OutlinedButton(onClick = { onDiplomacyAction(city.id, "embargo") }) {
                                                 Text(if (city.isEmbargoed) tr(lang, "Fim Embargo", "Lift Embargo") else tr(lang, "Embargo", "Embargo"))
+                                            }
+                                            if (!world.constitution.permanentPeace) {
+                                                OutlinedButton(
+                                                    onClick = { onDiplomacyAction(city.id, "dispute") },
+                                                    border = BorderStroke(1.dp, c.erro)
+                                                ) {
+                                                    Text(tr(lang, "Disputa", "War"), color = c.erro)
+                                                }
                                             }
                                         }
                                     }

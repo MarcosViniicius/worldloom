@@ -290,6 +290,106 @@ data class BudgetAllocation(
 )
 
 @Serializable
+enum class GraphicsQuality(val namePt: String, val nameEn: String) {
+    HIGH("Alto (60 FPS · Detalhes 3D)", "High (60 FPS · Full 3D)"),
+    BALANCED("Equilibrado", "Balanced"),
+    ECONOMY("Econômico (Bateria)", "Battery Saver")
+}
+
+@Serializable
+data class SocialBond(
+    val otherId: Int,
+    val otherName: String,
+    val kind: String, // "friend", "partner", "mentor", "rival"
+    val affinity: Int // -100..100
+)
+
+@Serializable
+data class InventionDefinition(
+    val id: String,
+    val era: Int,
+    val vocation: Vocation,
+    val namePt: String,
+    val nameEn: String,
+    val effectPt: String,
+    val effectEn: String
+)
+
+object InventionCatalog {
+    val all: List<InventionDefinition> = listOf(
+        InventionDefinition("inv_stone_plow", 1, Vocation.GROWER, "Arado de Pedra", "Stone Plow", "+2 porções/dia em cada horta", "+2 food/day per garden"),
+        InventionDefinition("inv_woven_nets", 1, Vocation.FISHER, "Redes de Junco", "Reed Nets", "+2 peixes/dia nos pesqueiros", "+2 fish/day at fisheries"),
+        InventionDefinition("inv_kiln_brick", 2, Vocation.BUILDER, "Tijolo Cozido", "Fired Brick", "+20% velocidade nas obras", "+20% construction speed"),
+        InventionDefinition("inv_granary_seal", 2, Vocation.GROWER, "Selo de Celeiro", "Granary Seal", "Reduz perdas de alimento e seca", "Cuts food & drought losses"),
+        InventionDefinition("inv_river_compass", 3, Vocation.BOATER, "Bússola Fluvial", "River Compass", "+35% lucro nas rotas de barcos", "+35% trade boat profit"),
+        InventionDefinition("inv_lime_mortar", 3, Vocation.BUILDER, "Alvenaria de Cal", "Lime Mortar", "Casas evoluem para Caiadas mais rápido", "Faster upgrade to Whitewashed Homes"),
+        InventionDefinition("inv_double_ledger", 3, Vocation.MERCHANT, "Livro Contábil", "Double Ledger", "+15% arrecadação comercial sem irritar o povo", "+15% market yield without anger"),
+        InventionDefinition("inv_water_bellows", 4, Vocation.MINER_SMITH, "Fole Hidráulico", "Hydraulic Bellows", "+2 barras de metal e +1 ferramenta na Forja", "+2 metal & +1 tool at Forge"),
+        InventionDefinition("inv_herbal_distill", 4, Vocation.HEALER, "Destilação Herbal", "Herbal Distillation", "Clínicas curam em 1 dia e bloqueiam surtos", "Clinics heal in 1 day & stop outbreaks"),
+        InventionDefinition("inv_shield_wall", 4, Vocation.GUARD, "Formação de Escudos", "Shield Wall", "+35% força dos esquadrões da Guarda", "+35% Guard squad combat strength"),
+        InventionDefinition("inv_harbor_crane", 5, Vocation.BOATER, "Guindaste de Cais", "Harbor Crane", "Balsas dobram volume de comércio regional", "Ferries double regional trade volume"),
+        InventionDefinition("inv_guild_charter", 5, Vocation.SCHOLAR, "Carta das Guildas", "Guild Charter", "Jovens dobram ganho de maestria e inteligência", "Youth double mastery & intelligence gain"),
+        InventionDefinition("inv_arch_bridge", 5, Vocation.BUILDER, "Ponte em Arco", "Arch Bridge", "Pontes resistem a tremores e cheias", "Bridges resist quakes and floods"),
+        InventionDefinition("inv_solar_clock", 6, Vocation.SCHOLAR, "Relógio Solar", "Solar Clock", "+10 confiança permanente e previsões precisas", "+10 permanent trust & sharp forecasts"),
+        InventionDefinition("inv_steel_alloys", 6, Vocation.MINER_SMITH, "Ligas de Aço", "Steel Alloys", "Monumentos e armas consomem menos metal", "Monuments & gear need less metal"),
+        InventionDefinition("inv_basin_treaty", 6, Vocation.MERCHANT, "Pacto das Margens", "Basin Charter", "+20 relação diplomática com todos os reinos", "+20 diplomatic relation with all realms")
+    )
+
+    fun byId(id: String): InventionDefinition? = all.find { it.id == id }
+}
+
+@Serializable
+data class InventionRecord(
+    val inventionId: String,
+    val inventorName: String,
+    val inventorId: Int,
+    val dayDiscovered: Int,
+    val era: Int
+)
+
+@Serializable
+data class MilitarySquad(
+    val id: Int,
+    val ownerCityId: Int, // 0 = Player, >0 = NeighborCity.id
+    val targetCityId: Int,
+    val bannerHex: Long,
+    val strength: Int = 100,
+    val x: Float,
+    val y: Float,
+    val targetX: Float,
+    val targetY: Float,
+    val isClashing: Boolean = false,
+    val siegeDays: Int = 0
+)
+
+@Serializable
+data class TradeConvoy(
+    val id: Int,
+    val fromCityId: Int,
+    val toCityId: Int,
+    val cargoPt: String,
+    val cargoEn: String,
+    val escrowCoins: Int,
+    val bannerHex: Long,
+    val x: Float,
+    val y: Float,
+    val targetX: Float,
+    val targetY: Float,
+    val returning: Boolean = false
+)
+
+@Serializable
+data class SeasonHistoryPoint(
+    val day: Int,
+    val year: Int,
+    val era: Int,
+    val population: Int,
+    val treasury: Int,
+    val trust: Int,
+    val inventions: Int
+)
+
+@Serializable
 data class Resident(
     val id: Int,
     val name: String,
@@ -317,14 +417,17 @@ data class Resident(
     val orderTargetX: Int? = null,
     val orderTargetY: Int? = null,
     val inspiredDays: Int = 0,
-    val activityCode: String = "work", // sleep, eat, work, craft, build, study, invent, social, heal
+    val activityCode: String = "work", // sleep, eat, work, craft, build, study, invent, social, heal, protest, patrol
     val carriedGood: String = "", // "", wood, stone, food, ore, fish, scroll
     val statusPt: String = "Construindo e colhendo",
     val statusEn: String = "Building & harvesting",
     val worldX: Float = 48f,
     val worldY: Float = 44f,
     val targetX: Float = 48f,
-    val targetY: Float = 44f
+    val targetY: Float = 44f,
+    val bonds: List<SocialBond> = emptyList(),
+    val memoriesPt: List<String> = emptyList(),
+    val memoriesEn: List<String> = emptyList()
 ) {
     fun masteryRankPt(): String = when {
         intelligence >= 82 || inventionsCount >= 1 -> "Gênio"
@@ -387,6 +490,10 @@ data class NeighborCity(
     val isEmbargoed: Boolean = false,
     val hasDispute: Boolean = false,
     val dynasticTie: Boolean = false,
+    val jointBridgeBuilt: Boolean = false,
+    val federationMember: Boolean = false,
+    val treasury: Int = 55,
+    val personality: String = "mercantile", // "peaceful", "mercantile", "expansionist"
     val bannerColorHex: Long = 0xFFD97706L,
     val specialtyPt: String = "Pedra & Cobre",
     val specialtyEn: String = "Stone & Copper"
@@ -505,10 +612,22 @@ object CodexCatalog {
         CodexDefinition("react_meteor_forge", "Reações", "Reactions", "Corrida Metalúrgica", "Metallurgy Rush", "Lance um Meteorito de Minério em terra firme", "Drop an Ore Meteorite on dry land"),
         CodexDefinition("react_festival_heal", "Reações", "Reactions", "Reconciliação na Praça", "Plaza Reconciliation", "Celebre um Festival para animar a cidade", "Hold a Festival to lift city mood"),
         CodexDefinition("react_rain_fire", "Reações", "Reactions", "Chuva Salvadora", "Saving Rain", "Apague fogo ou seca com Chuva Fértil", "Quench fire or drought with Fertile Rain"),
+        CodexDefinition("react_quake_ore", "Reações", "Reactions", "Fenda Mineral", "Mineral Rift", "Abra uma serra rica em minério com Tremor", "Expose ore veins using Earthquake"),
         CodexDefinition("react_sobrado", "Sociedade", "Society", "Primeiro Sobrado", "First Two-Story Estate", "Deixe um lar prosperar até Casa Nível 3", "Let a household prosper to House Level 3"),
+        CodexDefinition("react_first_invention", "Invenções", "Inventions", "Centelha de Gênio", "Spark of Genius", "Um morador inventou a primeira tecnologia da cidade", "A resident invented the city's first breakthrough"),
+        CodexDefinition("react_five_inventions", "Invenções", "Inventions", "Renascença Ribeirinha", "River Renaissance", "Acumule 5 invenções nomeadas na mesma civilização", "Discover 5 named inventions in one civilization"),
+        CodexDefinition("react_custom_family", "Sociedade", "Society", "Linhagem Fundadora", "Founding Lineage", "Crie uma família personalizada no Criador de Famílias", "Create a custom family in the Family Creator"),
+        CodexDefinition("react_direct_order", "Sociedade", "Society", "Mão do Guardião", "Guardian's Hand", "Dê uma ordem direta no mapa a um morador", "Give a direct map order to a resident"),
         CodexDefinition("react_monument", "Monumentos", "Monuments", "Legado das Margens", "Legacy of the Banks", "Ergue qualquer Grande Monumento da Era 6", "Build any Era 6 Great Monument"),
         CodexDefinition("react_branch", "Multiverso", "Multiverse", "Outro Futuro", "Another Future", "Ramifique a linha do tempo para comparar futuros", "Branch the timeline to compare futures"),
-        CodexDefinition("react_golden_peace", "Diplomacia", "Diplomacy", "Paz Dourada", "Golden Peace", "Sele aliança ou use Paz Dourada entre cidades", "Seal an alliance or cast Golden Peace")
+        CodexDefinition("react_golden_peace", "Diplomacia", "Diplomacy", "Paz Dourada", "Golden Peace", "Sele aliança ou use Paz Dourada entre cidades", "Seal an alliance or cast Golden Peace"),
+        CodexDefinition("react_dynastic_marriage", "Diplomacia", "Diplomacy", "Aliança de Sangue", "Dynastic Union", "Celebre casamento dinástico entre dois reinos", "Celebrate a dynastic marriage between kingdoms"),
+        CodexDefinition("react_federation", "Diplomacia", "Diplomacy", "Federação da Bacia", "Basin Federation", "Una um reino aliado à Federação na Era 5+", "Bring an allied kingdom into Federation in Era 5+"),
+        CodexDefinition("react_border_siege", "Conflitos", "Conflicts", "Fronteira em Disputa", "Contested Border", "Veja esquadrões disputarem fronteiras entre reinos", "Witness guard squads contesting kingdom borders"),
+        CodexDefinition("react_tax_haven", "Economia", "Economy", "Paraíso Fiscal", "Tax Haven", "Mantenha impostos baixos (≤5%) com alto humor", "Keep low taxes (≤5%) with high happiness"),
+        CodexDefinition("react_master_craft", "Sociedade", "Society", "Mestre das Margens", "Master of the Banks", "Forme um morador até o grau de Mestre", "Train a resident all the way to Master rank"),
+        CodexDefinition("react_trade_convoy", "Economia", "Economy", "Frota Mercante", "Merchant Fleet", "Envie comboio comercial físico a um reino vizinho", "Dispatch a physical trade convoy to a neighbor"),
+        CodexDefinition("react_story_f01", "Histórias", "Stories", "Guardião da Cheia", "Flood Guardian", "Conclua A Primeira Cheia (F01) sem nenhuma falta", "Finish The First Flood (F01) with zero shortfall")
     )
 }
 
@@ -537,12 +656,16 @@ data class BranchComparisonSummary(
     val sobradoCount: Int,
     val monumentCount: Int,
     val avgMood: Int,
-    val savedAtMs: Long
+    val savedAtMs: Long,
+    val inventionsCount: Int = 0,
+    val featuredResidentName: String = "Lia Moura",
+    val featuredResidentFatePt: String = "",
+    val featuredResidentFateEn: String = ""
 )
 
 /**
  * High-performance primitive-backed terrain storage (no boxed List<Int> churn during simulation!).
- * Serializes compactly only when saving to disk.
+ * Serializes compactly (GZIP) when saving to disk.
  */
 @Serializable
 data class WorldSnapshot(
@@ -564,7 +687,7 @@ data class WorldSnapshot(
     val paused: Boolean = false,
     val speedMultiplier: Int = 1,
 
-    // Version counter incremented ONLY when terrain/biome/weather tiles change -> Bitmap redraw!
+    // Version counter incremented ONLY when terrain/biome/weather tiles change -> GL chunk rebuild!
     val terrainRevision: Int = 1,
     val playerTerritoryRadius: Int = 13,
 
@@ -612,6 +735,8 @@ data class WorldSnapshot(
 
     val specializationMarks: Map<String, Int> = emptyMap(),
     val knowledgePoints: Int = 0,
+    val inventions: List<InventionRecord> = emptyList(),
+    val history: List<SeasonHistoryPoint> = emptyList(),
 
     // Entities
     val plazaX: Int = WORLD_SIZE / 2,
@@ -620,6 +745,8 @@ data class WorldSnapshot(
     val residents: List<Resident> = emptyList(),
     val structures: List<Structure> = emptyList(),
     val neighbors: List<NeighborCity> = emptyList(),
+    val squads: List<MilitarySquad> = emptyList(),
+    val convoys: List<TradeConvoy> = emptyList(),
     val activeAudience: AudienceEvent? = null,
     val chronicle: List<ChronicleEntry> = emptyList(),
     val firstFlood: FirstFloodState = FirstFloodState(),
@@ -631,6 +758,7 @@ data class WorldSnapshot(
     fun idx(x: Int, y: Int): Int = y * WORLD_SIZE + x
     fun inBounds(x: Int, y: Int): Boolean = x in 0 until WORLD_SIZE && y in 0 until WORLD_SIZE
     fun livingResidents(): List<Resident> = residents.filter { it.isAlive }
+    fun hasInvention(id: String): Boolean = inventions.any { it.inventionId == id }
     fun avgMood(): Int {
         val living = livingResidents()
         return if (living.isEmpty()) 74 else living.sumOf { it.mood } / living.size
@@ -653,10 +781,6 @@ data class WorldSnapshot(
         else -> "Era 6 · Great Basin"
     }
 
-    /**
-     * Always gives the player a crisp, exciting, non-intrusive next goal so they immediately
-     * understand how the sandbox, city-building, taxes, and kingdoms connect!
-     */
     fun currentGuidedGoal(): GuidedGoal = when {
         firstFlood.active && firstFlood.decision == "pending" -> GuidedGoal(
             1, "Decida sobre a Cheia!", "Decide on the Flood!",
@@ -664,29 +788,29 @@ data class WorldSnapshot(
             "Tap 'Open reserve' or 'Keep closed' on the card below", "map"
         )
         powersUsedCount == 0 -> GuidedGoal(
-            1, "Use um Poder no Mapa!", "Cast a Power on the Map!",
+            1, "Use um Poder no Planeta 3D!", "Cast a Power on the 3D Globe!",
             "Abra ⚡ Poderes abaixo → escolha Meteorito, Chuva ou Fundar Reino e toque na terra",
             "Open ⚡ Powers below → pick Meteorite, Rain or Spawn Kingdom and tap land", "powers"
         )
         buildingsPlacedCount == 0 -> GuidedGoal(
-            2, "Expanda sua Cidade!", "Expand Your City!",
-            "Abra 🏗 Obras → construa um Mercado, Forja ou Ponte tocando no mapa",
-            "Open 🏗 Build → place a Market, Forge or Bridge on the map", "build"
+            2, "Expanda sua Cidade 3D!", "Expand Your 3D City!",
+            "Abra 🏗 Obras → arraste o holograma de Mercado, Forja ou Ponte e solte no terreno",
+            "Open 🏗 Build → aim the Market, Forge or Bridge hologram and release to build", "build"
         )
         !taxAdjustedOnce && festivalDaysLeft == 0 -> GuidedGoal(
             3, "Governe Impostos ou Festa!", "Rule Taxes or Festival!",
-            "Abra ⚖ Gov & $ → ajuste o Imposto ou celebre o Festival das Águas",
-            "Open ⚖ Gov & $ → adjust Taxes or launch the Waters Festival", "gov"
+            "Abra ⚖ Gov & $ → ajuste o Imposto com prévia ao vivo ou celebre o Festival das Águas",
+            "Open ⚖ Gov & $ → tune Taxes with live preview or launch the Waters Festival", "gov"
         )
-        neighbors.none { it.hasTradeRoute || it.isAllied } -> GuidedGoal(
-            4, "Diplomacia entre Reinos!", "Kingdom Diplomacy!",
-            "Em ⚖ Gov & $ → aba Diplomacia, abra uma Rota Comercial ou Aliança (ou declare Guerra!)",
-            "In ⚖ Gov & $ → Diplomacy tab, open a Trade Route, Alliance, or spark War!", "gov"
+        neighbors.none { it.hasTradeRoute || it.isAllied || it.hasDispute } -> GuidedGoal(
+            4, "Diplomacia & Frotas!", "Diplomacy & Fleets!",
+            "Em ⚖ Gov & $ → aba Diplomacia, envie frotas comerciais, sele aliança ou inicie disputa!",
+            "In ⚖ Gov & $ → Diplomacy tab, launch trade fleets, ally, or spark border conflict!", "gov"
         )
         else -> GuidedGoal(
-            5, "Alcance a Era ${minOf(6, era + 1)} e Monumentos!", "Reach Era ${minOf(6, era + 1)} & Monuments!",
-            "Esculpa novos continentes, crie reinos rivais ou ramifique Outro Futuro na Crônica!",
-            "Sculpt new continents, spawn rival kingdoms, or branch a New Future in Chronicle!", "chronicle"
+            5, "Alcance a Era ${minOf(6, era + 1)} e Invenções!", "Reach Era ${minOf(6, era + 1)} & Inventions!",
+            "Inspire gênios, crie famílias personalizadas ou ramifique Outro Futuro na Crônica!",
+            "Inspire geniuses, create custom families, or branch a New Future in Chronicle!", "chronicle"
         )
     }
 }

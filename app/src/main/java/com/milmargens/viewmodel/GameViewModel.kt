@@ -48,9 +48,12 @@ data class MilMargensUiState(
     val selectedBuildType: StructureType? = null,
     val selectedResidentId: Int? = null,
     val followingResidentId: Int? = null,
+    val orderingResidentId: Int? = null,
+    val editingResidentId: Int? = null,
     val cameraCenterX: Float = WORLD_SIZE / 2f,
     val cameraCenterY: Float = WORLD_SIZE / 2f,
     val cameraZoom: Float = 1.25f,
+    val cameraYawDeg: Float = 45f,
     val vfxEvents: List<VfxEvent> = emptyList(),
     val boats: List<BoatEntity> = emptyList(),
     val toast: BannerToast? = null,
@@ -64,6 +67,7 @@ data class MilMargensUiState(
     val showGoalDialog: Boolean = false,
     val showDynastyTreeDialog: Boolean = false,
     val showBranchComparatorDialog: Boolean = false,
+    val showFamilyCreatorDialog: Boolean = false,
     val exportedJsonPreview: String? = null
 )
 
@@ -79,6 +83,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val prefs = storage.loadPrefs()
         soundScape.audioEnabled = prefs.audioEnabled
         soundScape.hapticsEnabled = prefs.hapticsEnabled
+        soundScape.musicVolume = prefs.musicVolume
+        soundScape.ambienceVolume = prefs.ambienceVolume
+        soundScape.sfxVolume = prefs.sfxVolume
         val saved = storage.listSavedWorlds()
         val codex = storage.loadCodex()
         val branches = storage.loadBranches()
@@ -166,13 +173,37 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 val nextBoats = stepBoats(state.world, state.boats, 0.20f * speed)
+                val baseWorld = if (anyMoved) state.world.copy(residents = walkedResidents) else state.world
+                val steppedWorld = SocietyAndRivalsEngine.stepSquadsAndConvoysRealtime(baseWorld, 0.04f, speed)
                 val followTarget = state.followingResidentId?.let { id ->
-                    walkedResidents.find { it.id == id && it.isAlive }
+                    steppedWorld.residents.find { it.id == id && it.isAlive }
+                }
+
+                // Update adaptive audio environment every ~0.32s
+                if (animFrame % 8 == 0) {
+                    val dusk = when (state.prefs.lightMode) {
+                        LightMode.MORNING_SUN -> 0f
+                        LightMode.LANTERN_DUSK -> 0.85f
+                        LightMode.AUTO_CYCLE -> when (steppedWorld.turnPhase) {
+                            TurnPhase.DAWN -> 0.22f
+                            TurnPhase.WORK -> 0.0f
+                            TurnPhase.DISTRIBUTION -> 0.28f
+                            TurnPhase.CLOSING -> 0.78f
+                        }
+                    }
+                    soundScape.updateEnvironment(
+                        zoom = state.cameraZoom,
+                        dusk = dusk,
+                        season = steppedWorld.season,
+                        isWar = steppedWorld.neighbors.any { it.hasDispute },
+                        isFestival = steppedWorld.festivalDaysLeft > 0,
+                        hasRain = activeVfx.any { it.kind == "rain" || it.kind == "flood" }
+                    )
                 }
 
                 _uiState.update { st ->
                     st.copy(
-                        world = if (anyMoved) st.world.copy(residents = walkedResidents) else st.world,
+                        world = steppedWorld,
                         boats = nextBoats,
                         vfxEvents = activeVfx,
                         cameraCenterX = followTarget?.worldX ?: st.cameraCenterX,
@@ -287,12 +318,22 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun pauseForLifecycle() {
+        soundScape.pauseEngine()
         val state = _uiState.value
         if (state.screen == AppScreen.GAME_WORLD) {
             val pausedWorld = state.world.copy(paused = true)
             storage.saveWorld(pausedWorld)
             _uiState.update { it.copy(world = pausedWorld, savedWorlds = storage.listSavedWorlds()) }
         }
+    }
+
+    fun resumeForLifecycle() {
+        soundScape.resumeEngine()
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        soundScape.release()
     }
 
     fun startNewWorld(
@@ -543,7 +584,19 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearActiveTool() {
-        _uiState.update { it.copy(selectedPower = null, selectedBuildType = null, paintModeActive = false) }
+        _uiState.update {
+            it.copy(
+                selectedPower = null,
+                selectedBuildType = null,
+                orderingResidentId = null,
+                paintModeActive = false
+            )
+        }
+    }
+
+    fun rotateCamera90() {
+        soundScape.playCue("click")
+        _uiState.update { it.copy(cameraYawDeg = (it.cameraYawDeg + 90f) % 360f) }
     }
 
     fun setCamera(cx: Float, cy: Float, zoom: Float) {
@@ -579,6 +632,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun onTileTappedOrPainted(gx: Int, gy: Int, isDrag: Boolean) {
         val st = _uiState.value
         val now = System.currentTimeMillis()
+        if (st.orderingResidentId != null && !isDrag) {
+            val res = SocietyAndRivalsEngine.assignDirectMapOrder(st.world, st.orderingResidentId, gx, gy, now)
+            applySimulationResult(res, now)
+            _uiState.update { it.copy(orderingResidentId = null) }
+            return
+        }
         if (st.selectedPower != null && st.paintModeActive) {
             val power = st.selectedPower
             if (st.world.mode == GameMode.JOURNEY && power.isDivineSandboxOnly) {
@@ -670,6 +729,37 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun performResidentAction(residentId: Int, action: String) {
         val res = WorldSimulation.performResidentAction(_uiState.value.world, residentId, action, System.currentTimeMillis())
         applySimulationResult(res, System.currentTimeMillis())
+    }
+
+    fun startDirectOrderForResident(residentId: Int) {
+        soundScape.playCue("click")
+        val r = _uiState.value.world.residents.find { it.id == residentId } ?: return
+        _uiState.update {
+            it.copy(
+                orderingResidentId = residentId,
+                selectedPower = null,
+                selectedBuildType = null,
+                activeDockTab = DockTab.MAP
+            )
+        }
+        showBriefToast("Toque no mapa para enviar ${r.name}!", "Tap the map to send ${r.name}!")
+    }
+
+    fun setEditingResident(residentId: Int?) {
+        _uiState.update { it.copy(editingResidentId = residentId) }
+    }
+
+    fun customizeResident(residentId: Int, name: String, title: String, outfitHex: Long) {
+        val res = SocietyAndRivalsEngine.customizeResident(_uiState.value.world, residentId, name, title, outfitHex)
+        applySimulationResult(res, System.currentTimeMillis())
+        _uiState.update { it.copy(editingResidentId = null) }
+    }
+
+    fun createCustomFamily(familyName: String, members: List<FamilyMemberInput>) {
+        val now = System.currentTimeMillis()
+        val res = SocietyAndRivalsEngine.createCustomFamily(_uiState.value.world, familyName, members, now)
+        applySimulationResult(res, now)
+        _uiState.update { it.copy(showFamilyCreatorDialog = false) }
     }
 
     // Taxes, Budget, Laws, Regime, Festivals, Diplomacy
@@ -785,6 +875,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         storage.savePrefs(next)
         soundScape.audioEnabled = next.audioEnabled
         soundScape.hapticsEnabled = next.hapticsEnabled
+        soundScape.musicVolume = next.musicVolume
+        soundScape.ambienceVolume = next.ambienceVolume
+        soundScape.sfxVolume = next.sfxVolume
         _uiState.update { it.copy(prefs = next) }
     }
 
@@ -807,6 +900,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun setShowGoal(show: Boolean) = _uiState.update { it.copy(showGoalDialog = show) }
     fun setShowDynastyTree(show: Boolean) = _uiState.update { it.copy(showDynastyTreeDialog = show) }
     fun setShowBranchComparator(show: Boolean) = _uiState.update { it.copy(showBranchComparatorDialog = show) }
+    fun setShowFamilyCreator(show: Boolean) = _uiState.update { it.copy(showFamilyCreatorDialog = show) }
     fun dismissToast() = _uiState.update { it.copy(toast = null) }
 
     fun exportWorldJsonBackup() {
@@ -829,8 +923,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         return true
     }
 
-    private fun WorldSnapshot.toBranchSummary(label: String, createdDay: Int, savedAtMs: Long) =
-        BranchComparisonSummary(
+    private fun WorldSnapshot.toBranchSummary(label: String, createdDay: Int, savedAtMs: Long): BranchComparisonSummary {
+        val featured = residents.find { it.favorited } ?: residents.firstOrNull()
+        val fatePt = if (featured == null) "—" else if (!featured.isAlive) "† Falecido(a) aos ${featured.age}a" else "${featured.age}a · ${featured.masteryRankPt()} ${featured.vocation.namePt} (${featured.inventionsCount} inv.)"
+        val fateEn = if (featured == null) "—" else if (!featured.isAlive) "† Passed at age ${featured.age}" else "${featured.age}y · ${featured.masteryRankEn()} ${featured.vocation.nameEn} (${featured.inventionsCount} inv.)"
+        return BranchComparisonSummary(
             id = worldId,
             label = label,
             parentWorldId = parentWorldId ?: worldId,
@@ -844,8 +941,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             sobradoCount = households.count { it.houseLevel >= 3 },
             monumentCount = structures.count { it.type.isMonument && it.isComplete },
             avgMood = avgMood(),
-            savedAtMs = savedAtMs
+            savedAtMs = savedAtMs,
+            inventionsCount = inventions.size,
+            featuredResidentName = featured?.name ?: "Lia Moura",
+            featuredResidentFatePt = fatePt,
+            featuredResidentFateEn = fateEn
         )
+    }
 
     private fun spawnInitialBoats(w: WorldSnapshot): List<BoatEntity> {
         val boats = mutableListOf<BoatEntity>()

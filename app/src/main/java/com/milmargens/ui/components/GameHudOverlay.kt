@@ -50,6 +50,7 @@ fun TopHudPillBar(
     onSelectScale: (CameraScale) -> Unit,
     onSelectLens: (DataLens) -> Unit,
     onCycleLight: () -> Unit,
+    onRotateCamera: () -> Unit,
     onFocusLia: () -> Unit,
     onOpenGoal: () -> Unit,
     modifier: Modifier = Modifier
@@ -143,6 +144,13 @@ fun TopHudPillBar(
                 )
 
                 // Compact Utility Icons
+                TopCircleIconButton(
+                    icon = Icons.Rounded.Rotate90DegreesCw,
+                    desc = tr(lang, "Girar planeta 90°", "Rotate globe 90°"),
+                    tint = c.acao,
+                    tag = "rotate_camera_button",
+                    onClick = onRotateCamera
+                )
                 TopCircleIconButton(
                     icon = when (state.prefs.lightMode) {
                         LightMode.MORNING_SUN -> Icons.Rounded.WbSunny
@@ -277,6 +285,13 @@ fun TopHudPillBar(
                     onOpen = { lensMenuOpen = true },
                     onDismiss = { lensMenuOpen = false },
                     onSelect = { onSelectLens(it); lensMenuOpen = false }
+                )
+                TopCircleIconButton(
+                    icon = Icons.Rounded.Rotate90DegreesCw,
+                    desc = tr(lang, "Girar planeta 90°", "Rotate globe 90°"),
+                    tint = c.acao,
+                    tag = "rotate_camera_button",
+                    onClick = onRotateCamera
                 )
                 TopCircleIconButton(
                     icon = when (state.prefs.lightMode) {
@@ -659,6 +674,33 @@ fun ActiveToolBanner(
     val lang = LocalAppLanguage.current
     val power = state.selectedPower
     val build = state.selectedBuildType
+    val orderingRes = state.orderingResidentId?.let { id -> state.world.residents.find { it.id == id } }
+    if (orderingRes != null) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = c.acaoSuave.copy(alpha = 0.96f),
+            border = BorderStroke(1.2.dp, c.acao),
+            shadowElevation = 5.dp,
+            modifier = modifier.padding(horizontal = 8.dp).testTag("direct_order_banner")
+        ) {
+            Row(
+                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Rounded.MyLocation, contentDescription = null, tint = c.acao, modifier = Modifier.size(18.dp))
+                Text(
+                    text = tr(lang, "Toque no mapa para enviar ${orderingRes.name}", "Tap map to send ${orderingRes.name}"),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = c.tinta
+                )
+                IconButton(onClick = onClearTool) {
+                    Icon(Icons.Rounded.Close, contentDescription = tr(lang, "Cancelar ordem", "Cancel order"), tint = c.tintaSecundaria)
+                }
+            }
+        }
+        return
+    }
     if (power == null && build == null) return
 
     val title = power?.let { tr(lang, it.namePt, it.nameEn) } ?: build?.let { tr(lang, it.namePt, it.nameEn) } ?: ""

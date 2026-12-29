@@ -15,7 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.milmargens.ui.components.*
-import com.milmargens.ui.diorama.DioramaCanvas
+import com.milmargens.ui.gl.DioramaGlView
 import com.milmargens.ui.theme.AppLanguage
 import com.milmargens.ui.theme.LocalAppLanguage
 import com.milmargens.ui.theme.MilMargensTheme
@@ -45,6 +45,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        viewModel.resumeForLifecycle()
+    }
+
     override fun onPause() {
         super.onPause()
         viewModel.pauseForLifecycle()
@@ -56,6 +61,7 @@ private fun MilMargensApp(state: MilMargensUiState, viewModel: GameViewModel) {
     // Predictable Android Back stack per docs/08-interface.md
     BackHandler(enabled = state.screen == AppScreen.GAME_WORLD) {
         when {
+            state.orderingResidentId != null -> viewModel.clearActiveTool()
             state.selectedResidentId != null -> viewModel.selectResident(null)
             state.selectedPower != null || state.selectedBuildType != null -> viewModel.clearActiveTool()
             state.activeDockTab != DockTab.MAP -> viewModel.selectDockTab(DockTab.MAP)
@@ -163,6 +169,21 @@ private fun MilMargensApp(state: MilMargensUiState, viewModel: GameViewModel) {
             onDismiss = { viewModel.setShowBranchComparator(false) }
         )
     }
+    if (state.showFamilyCreatorDialog) {
+        FamilyCreatorDialog(
+            onCreateFamily = { familyName, members -> viewModel.createCustomFamily(familyName, members) },
+            onDismiss = { viewModel.setShowFamilyCreator(false) }
+        )
+    }
+    state.editingResidentId?.let { rid ->
+        state.world.residents.find { it.id == rid }?.let { res ->
+            ResidentCustomizeDialog(
+                resident = res,
+                onSave = { name, title, outfitHex -> viewModel.customizeResident(rid, name, title, outfitHex) },
+                onDismiss = { viewModel.setEditingResident(null) }
+            )
+        }
+    }
 }
 
 @Composable
@@ -176,21 +197,24 @@ private fun GameWorldScreen(state: MilMargensUiState, viewModel: GameViewModel) 
             else -> null
         }
 
-        // Full-bleed 2.5D Living Isometric Diorama underneath everything
-        DioramaCanvas(
+        // Full-bleed Real OpenGL ES 3.0 3D Living Planet & Dynamic Lighting Engine
+        DioramaGlView(
             world = state.world,
             boats = state.boats,
             vfxEvents = state.vfxEvents,
             lens = state.activeLens,
             lightMode = state.prefs.lightMode,
+            quality = state.prefs.graphicsQuality,
             reduceMotion = state.prefs.reduceMotion,
             cameraCenterX = state.cameraCenterX,
             cameraCenterY = state.cameraCenterY,
             cameraZoom = state.cameraZoom,
+            cameraYawDeg = state.cameraYawDeg,
             selectedResidentId = state.selectedResidentId,
+            orderingResidentId = state.orderingResidentId,
             activeBrushRadius = activeBrushRadius,
-            selectedBuildType = state.selectedBuildType,
             isPaintMode = state.paintModeActive,
+            selectedBuildType = state.selectedBuildType,
             onCameraChange = viewModel::setCamera,
             onTileInteract = viewModel::onTileTappedOrPainted
         )
@@ -216,6 +240,7 @@ private fun GameWorldScreen(state: MilMargensUiState, viewModel: GameViewModel) 
                 onSelectScale = viewModel::setCameraScale,
                 onSelectLens = viewModel::setDataLens,
                 onCycleLight = viewModel::cycleLightMode,
+                onRotateCamera = viewModel::rotateCamera90,
                 onFocusLia = {
                     val fav = state.world.livingResidents().firstOrNull { it.favorited }
                     if (fav != null) viewModel.selectResident(fav.id)
@@ -273,6 +298,7 @@ private fun GameWorldScreen(state: MilMargensUiState, viewModel: GameViewModel) 
                     onCreateBranch = { viewModel.createTimelineBranch() },
                     onOpenComparator = viewModel::recordCurrentWorldForComparator,
                     onOpenDynastyTree = { viewModel.setShowDynastyTree(true) },
+                    onOpenFamilyCreator = { viewModel.setShowFamilyCreator(true) },
                     onClose = { viewModel.selectDockTab(DockTab.MAP) },
                     modifier = mod
                 )
@@ -281,22 +307,30 @@ private fun GameWorldScreen(state: MilMargensUiState, viewModel: GameViewModel) 
         }
 
         if (isLandscape) {
-            // LANDSCAPE: Left vertical navigation rail + optional Right drawer -> Center & Bottom are wide open!
+            val mirrored = state.prefs.leftHandedLandscape
+            // LANDSCAPE: Vertical navigation rail + optional opposite-side drawer (mirrors cleanly for Left-Handed mode!)
             LandscapeNavRail(
                 activeTab = state.activeDockTab,
                 onSelectTab = viewModel::selectDockTab,
-                modifier = Modifier.align(Alignment.CenterStart)
+                modifier = Modifier
+                    .align(if (mirrored) Alignment.CenterEnd else Alignment.CenterStart)
+                    .padding(end = if (mirrored) 8.dp else 0.dp)
             )
 
             if (state.activeDockTab != DockTab.MAP) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.BottomEnd)
+                        .align(if (mirrored) Alignment.BottomStart else Alignment.BottomEnd)
                         .widthIn(min = 270.dp, max = 330.dp)
                         .fillMaxHeight()
                         .statusBarsPadding()
                         .navigationBarsPadding()
-                        .padding(top = 56.dp, end = 8.dp, bottom = 6.dp)
+                        .padding(
+                            top = 56.dp,
+                            start = if (mirrored) 8.dp else 0.dp,
+                            end = if (mirrored) 0.dp else 8.dp,
+                            bottom = 6.dp
+                        )
                 ) {
                     sheetContent(Modifier.fillMaxHeight())
                 }
@@ -307,8 +341,8 @@ private fun GameWorldScreen(state: MilMargensUiState, viewModel: GameViewModel) 
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(
-                        start = 76.dp,
-                        end = if (state.activeDockTab != DockTab.MAP) 342.dp else 10.dp,
+                        start = if (mirrored) (if (state.activeDockTab != DockTab.MAP) 342.dp else 10.dp) else 76.dp,
+                        end = if (mirrored) 76.dp else (if (state.activeDockTab != DockTab.MAP) 342.dp else 10.dp),
                         bottom = 6.dp
                     ),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -322,6 +356,8 @@ private fun GameWorldScreen(state: MilMargensUiState, viewModel: GameViewModel) 
                             isFollowing = state.followingResidentId == res.id,
                             onFollow = { viewModel.followResident(res.id) },
                             onAction = { viewModel.performResidentAction(res.id, it) },
+                            onDirectOrder = { viewModel.startDirectOrderForResident(res.id) },
+                            onEditResident = { viewModel.setEditingResident(res.id) },
                             onOpenDynastyTree = { viewModel.setShowDynastyTree(true) },
                             onClose = { viewModel.selectResident(null) }
                         )
@@ -354,6 +390,8 @@ private fun GameWorldScreen(state: MilMargensUiState, viewModel: GameViewModel) 
                                 isFollowing = state.followingResidentId == res.id,
                                 onFollow = { viewModel.followResident(res.id) },
                                 onAction = { viewModel.performResidentAction(res.id, it) },
+                                onDirectOrder = { viewModel.startDirectOrderForResident(res.id) },
+                                onEditResident = { viewModel.setEditingResident(res.id) },
                                 onOpenDynastyTree = { viewModel.setShowDynastyTree(true) },
                                 onClose = { viewModel.selectResident(null) }
                             )

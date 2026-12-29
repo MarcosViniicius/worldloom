@@ -38,6 +38,8 @@ fun ResidentInspectorCard(
     isFollowing: Boolean,
     onFollow: () -> Unit,
     onAction: (String) -> Unit,
+    onDirectOrder: () -> Unit,
+    onEditResident: () -> Unit,
     onOpenDynastyTree: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
@@ -77,11 +79,16 @@ fun ResidentInspectorCard(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(resident.name, style = MaterialTheme.typography.titleSmall, color = c.tinta)
+                        Text(
+                            text = if (resident.title.isNotBlank()) "${resident.name} · ${resident.title}" else resident.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = c.tinta,
+                            maxLines = 1
+                        )
                         Text("· ${resident.age}${tr(lang, "a", "y")} · ${tr(lang, resident.masteryRankPt(), resident.masteryRankEn())}", style = MaterialTheme.typography.labelSmall, color = c.ouro, fontWeight = FontWeight.SemiBold)
                     }
                     Text(
-                        text = "${tr(lang, resident.statusPt, resident.statusEn)} · Int ${resident.intelligence} · ${tr(lang, "Inv", "Inv")} ${resident.inventionsCount}",
+                        text = "${tr(lang, resident.statusPt, resident.statusEn)} · Int ${resident.intelligence} · ${tr(lang, "Inv", "Inv")} ${resident.inventionsCount} · ${tr(lang, "Laços", "Bonds")} ${resident.bonds.size}",
                         style = MaterialTheme.typography.labelSmall,
                         color = c.tintaSecundaria,
                         maxLines = 1
@@ -115,17 +122,20 @@ fun ResidentInspectorCard(
                 FilledTonalButton(onClick = onFollow, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), modifier = Modifier.testTag("resident_follow_btn")) {
                     Text(if (isFollowing) tr(lang, "Seguindo ✓", "Following ✓") else tr(lang, "Seguir", "Follow"), style = MaterialTheme.typography.labelSmall)
                 }
+                FilledTonalButton(onClick = onDirectOrder, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), modifier = Modifier.testTag("resident_direct_order_btn")) {
+                    Text(tr(lang, "Enviar Mapa", "Map Order"), style = MaterialTheme.typography.labelSmall)
+                }
                 FilledTonalButton(onClick = { onAction("inspire") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), modifier = Modifier.testTag("resident_inspire_btn")) {
                     Text(tr(lang, "Inspirar", "Inspire"), style = MaterialTheme.typography.labelSmall)
                 }
                 FilledTonalButton(onClick = { onAction("heal") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), modifier = Modifier.testTag("resident_heal_btn")) {
                     Text(tr(lang, "Curar", "Heal"), style = MaterialTheme.typography.labelSmall)
                 }
-                FilledTonalButton(onClick = { onAction("order_work") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), modifier = Modifier.testTag("resident_order_btn")) {
-                    Text(tr(lang, "Dar Ordem", "Order"), style = MaterialTheme.typography.labelSmall)
-                }
                 FilledTonalButton(onClick = { onAction("grant") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), modifier = Modifier.testTag("resident_grant_btn")) {
                     Text(tr(lang, "Doar $", "Grant $"), style = MaterialTheme.typography.labelSmall)
+                }
+                OutlinedButton(onClick = onEditResident, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), modifier = Modifier.testTag("resident_edit_btn")) {
+                    Text(tr(lang, "Editar & Laços", "Edit & Bonds"), style = MaterialTheme.typography.labelSmall)
                 }
                 OutlinedButton(onClick = onOpenDynastyTree, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
                     Text("${tr(lang, "Árvore", "Tree")} (${household?.name?.substringAfter("Casa ") ?: ""})", style = MaterialTheme.typography.labelSmall)
@@ -157,12 +167,13 @@ fun ChronicleSheet(
     onCreateBranch: () -> Unit,
     onOpenComparator: () -> Unit,
     onOpenDynastyTree: () -> Unit,
+    onOpenFamilyCreator: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val c = MilTheme.colors
     val lang = LocalAppLanguage.current
-    var tab by remember { mutableIntStateOf(0) } // 0=Crônica, 1=Moradores
+    var tab by remember { mutableIntStateOf(0) } // 0=Crônica, 1=Moradores, 2=Invenções
 
     Surface(
         shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 18.dp, bottomEnd = 18.dp),
@@ -178,7 +189,7 @@ fun ChronicleSheet(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(tr(lang, "Crônica, Saber & Futuros", "Chronicle, Lore & Futures"), style = MaterialTheme.typography.titleMedium, color = c.tinta)
                     Text(
-                        text = "${tr(lang, "Saber", "Lore")}: ${world.knowledgePoints} · ${tr(lang, "Invenções", "Inventions")}: ${world.residents.sumOf { it.inventionsCount }}",
+                        text = "${tr(lang, "Saber", "Lore")}: ${world.knowledgePoints} · ${tr(lang, "Invenções", "Inventions")}: ${world.inventions.size}/${InventionCatalog.all.size}",
                         style = MaterialTheme.typography.labelSmall,
                         color = c.ouro
                     )
@@ -188,7 +199,7 @@ fun ChronicleSheet(
                 }
             }
 
-            // Timeline Multiverse Action Bar
+            // Timeline Multiverse & Family Action Bar
             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Button(
                     onClick = onCreateBranch,
@@ -197,23 +208,27 @@ fun ChronicleSheet(
                 ) {
                     Icon(Icons.Rounded.AccountTree, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(tr(lang, "Criar Outro Futuro", "Branch Future"), style = MaterialTheme.typography.labelMedium)
+                    Text(tr(lang, "Outro Futuro", "Branch"), style = MaterialTheme.typography.labelMedium)
                 }
                 FilledTonalButton(onClick = onOpenComparator, modifier = Modifier.testTag("open_comparator_button")) {
-                    Text(tr(lang, "Comparador A/B", "A/B Compare"))
+                    Text(tr(lang, "Comparar A/B", "A/B Compare"))
+                }
+                FilledTonalButton(onClick = onOpenFamilyCreator, modifier = Modifier.testTag("open_family_creator_button")) {
+                    Text(tr(lang, "+ Família", "+ Family"))
                 }
                 FilledTonalButton(onClick = onOpenDynastyTree, modifier = Modifier.testTag("open_dynasty_tree_button")) {
-                    Text(tr(lang, "Árvore Familiar", "Dynasty Tree"))
+                    Text(tr(lang, "Árvore", "Dynasty"))
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 FilterChip(selected = tab == 0, onClick = { tab = 0 }, label = { Text(tr(lang, "Eventos (${world.chronicle.size})", "Events (${world.chronicle.size})")) })
-                FilterChip(selected = tab == 1, onClick = { tab = 1 }, label = { Text(tr(lang, "Moradores (${world.livingResidents().size})", "People (${world.livingResidents().size})")) })
+                FilterChip(selected = tab == 1, onClick = { tab = 1 }, label = { Text(tr(lang, "Povo (${world.livingResidents().size})", "People (${world.livingResidents().size})")) })
+                FilterChip(selected = tab == 2, onClick = { tab = 2 }, label = { Text(tr(lang, "Invenções (${world.inventions.size})", "Tech (${world.inventions.size})")) })
             }
 
-            if (tab == 0) {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
+            when (tab) {
+                0 -> LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
                     items(world.chronicle, key = { it.id }) { entry ->
                         Surface(
                             shape = RoundedCornerShape(12.dp),
@@ -238,8 +253,7 @@ fun ChronicleSheet(
                         }
                     }
                 }
-            } else {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
+                1 -> LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
                     items(world.livingResidents(), key = { it.id }) { r ->
                         val hh = world.households.find { it.id == r.householdId }
                         Surface(
@@ -261,6 +275,41 @@ fun ChronicleSheet(
                                     Text(tr(lang, r.statusPt, r.statusEn), style = MaterialTheme.typography.labelSmall, color = c.acao, maxLines = 1)
                                 }
                                 Text("${r.mood}%", style = MaterialTheme.typography.labelLarge, color = c.acao)
+                            }
+                        }
+                    }
+                }
+                else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
+                    items(InventionCatalog.all, key = { it.id }) { inv ->
+                        val rec = world.inventions.find { it.inventionId == inv.id }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (rec != null) c.ouroSuave else c.rebaixo.copy(alpha = 0.7f),
+                            border = BorderStroke(1.dp, if (rec != null) c.ouro else c.linha),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(
+                                        text = "${if (rec != null) "★ " else ""}Era ${inv.era} · ${tr(lang, inv.namePt, inv.nameEn)}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = if (rec != null) c.tinta else c.tintaMuted
+                                    )
+                                    Text(
+                                        text = tr(lang, inv.vocation.namePt, inv.vocation.nameEn),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = c.acao
+                                    )
+                                }
+                                Text(tr(lang, inv.effectPt, inv.effectEn), style = MaterialTheme.typography.bodySmall, color = c.tintaSecundaria)
+                                if (rec != null) {
+                                    Text(
+                                        text = "${tr(lang, "Descoberto por", "Invented by")} ${rec.inventorName} (${tr(lang, "Dia", "Day")} ${rec.dayDiscovered})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = c.ouro,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                             }
                         }
                     }
@@ -479,12 +528,15 @@ fun BranchComparatorDialog(
 ) {
     val c = MilTheme.colors
     val lang = LocalAppLanguage.current
+    var leftIdx by remember(branches) { mutableIntStateOf(0) }
+    var rightIdx by remember(branches) { mutableIntStateOf(if (branches.size > 1) 1 else 0) }
+
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             shape = RoundedCornerShape(24.dp),
             color = c.superficie,
             border = BorderStroke(1.dp, c.linha),
-            modifier = Modifier.fillMaxWidth(0.94f).fillMaxHeight(0.75f).widthIn(max = 560.dp)
+            modifier = Modifier.fillMaxWidth(0.95f).fillMaxHeight(0.84f).widthIn(max = 580.dp)
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -492,32 +544,70 @@ fun BranchComparatorDialog(
                     IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "Close") }
                 }
                 if (branches.isEmpty()) {
-                    Text(tr(lang, "Use 'Criar Outro Futuro' na Crônica para comparar duas linhas do tempo lado a lado.", "Use 'Branch Future' in Chronicle to compare two timelines side by side."), style = MaterialTheme.typography.bodyMedium, color = c.tintaSecundaria)
+                    Text(tr(lang, "Use 'Outro Futuro' na Crônica para ramificar e comparar duas linhas do tempo lado a lado.", "Use 'Branch' in Chronicle to fork and compare two timelines side by side."), style = MaterialTheme.typography.bodyMedium, color = c.tintaSecundaria)
                 } else {
+                    if (branches.size >= 2) {
+                        val a = branches[leftIdx.coerceIn(branches.indices)]
+                        val b = branches[rightIdx.coerceIn(branches.indices)]
+                        // Side-by-Side A vs B Comparison Card
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = c.superficieElevada,
+                            border = BorderStroke(1.2.dp, c.acao),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("A: ${a.label}", style = MaterialTheme.typography.labelLarge, color = c.acao, modifier = Modifier.weight(1f), maxLines = 1)
+                                    Text("B: ${b.label}", style = MaterialTheme.typography.labelLarge, color = c.ouro, modifier = Modifier.weight(1f), maxLines = 1)
+                                }
+                                CompareMetricRow(tr(lang, "Era / Dia", "Era / Day"), "E${a.era} · D${a.currentDay}", "E${b.era} · D${b.currentDay}")
+                                CompareMetricRow(tr(lang, "População", "Population"), "${a.population}", "${b.population}")
+                                CompareMetricRow(tr(lang, "Cofre / Imp.", "Coins / Tax"), "$${a.treasury} (${a.craftTaxRate}%)", "$${b.treasury} (${b.craftTaxRate}%)")
+                                CompareMetricRow(tr(lang, "Conf. / Humor", "Trust / Mood"), "${a.trust}% / ${a.avgMood}%", "${b.trust}% / ${b.avgMood}%")
+                                CompareMetricRow(tr(lang, "Invenções", "Inventions"), "${a.inventionsCount}", "${b.inventionsCount}")
+                                CompareMetricRow(tr(lang, "Sobr. / Mon.", "Est. / Mon."), "${a.sobradoCount} / ${a.monumentCount}", "${b.sobradoCount} / ${b.monumentCount}")
+                                HorizontalDivider(color = c.linha)
+                                Text(
+                                    text = "${tr(lang, "Destino de", "Fate of")} ${a.featuredResidentName}:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = c.tintaMuted
+                                )
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("A: ${tr(lang, a.featuredResidentFatePt, a.featuredResidentFateEn)}", style = MaterialTheme.typography.labelSmall, color = c.acao, modifier = Modifier.weight(1f))
+                                    Text("B: ${tr(lang, b.featuredResidentFatePt, b.featuredResidentFateEn)}", style = MaterialTheme.typography.labelSmall, color = c.ouro, modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+
+                    Text(tr(lang, "Linhas do Tempo Salvas (toque A / B ou Abrir)", "Saved Timelines (pick A / B or Open)"), style = MaterialTheme.typography.labelMedium, color = c.tintaMuted)
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
-                        items(branches, key = { it.id }) { b ->
+                        items(branches.indices.toList(), key = { branches[it].id }) { idx ->
+                            val b = branches[idx]
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = c.superficieElevada,
-                                border = BorderStroke(1.dp, c.linha),
+                                border = BorderStroke(1.dp, if (idx == leftIdx) c.acao else if (idx == rightIdx) c.ouro else c.linha),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                        Text(b.label, style = MaterialTheme.typography.titleSmall, color = c.tinta)
-                                        TextButton(onClick = { onLoadBranch(b.id); onDismiss() }) {
-                                            Text(tr(lang, "Abrir", "Open"), color = c.acao)
+                                        Text(b.label, style = MaterialTheme.typography.titleSmall, color = c.tinta, modifier = Modifier.weight(1f))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            if (branches.size >= 2) {
+                                                FilterChip(selected = idx == leftIdx, onClick = { leftIdx = idx }, label = { Text("A", style = MaterialTheme.typography.labelSmall) })
+                                                FilterChip(selected = idx == rightIdx, onClick = { rightIdx = idx }, label = { Text("B", style = MaterialTheme.typography.labelSmall) })
+                                            }
+                                            TextButton(onClick = { onLoadBranch(b.id); onDismiss() }) {
+                                                Text(tr(lang, "Abrir", "Open"), color = c.acao)
+                                            }
                                         }
                                     }
                                     Text(
-                                        text = "Era ${b.era} · ${tr(lang, "Dia", "Day")} ${b.currentDay} · ${b.population} ${tr(lang, "hab", "pop")} · $${b.treasury} · ${tr(lang, "Imposto", "Tax")} ${b.craftTaxRate}% · ${tr(lang, "Conf.", "Trust")} ${b.trust}%",
+                                        text = "Era ${b.era} · D${b.currentDay} · ${b.population} ${tr(lang, "hab", "pop")} · $${b.treasury} · ${tr(lang, "Inv", "Tech")} ${b.inventionsCount} · ${tr(lang, "Conf.", "Trust")} ${b.trust}%",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = c.tintaSecundaria
-                                    )
-                                    Text(
-                                        text = "${tr(lang, "Sobrados", "Estates")}: ${b.sobradoCount} · ${tr(lang, "Monumentos", "Monuments")}: ${b.monumentCount} · ${tr(lang, "Humor", "Mood")}: ${b.avgMood}%",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = c.ouro
                                     )
                                 }
                             }
@@ -526,6 +616,16 @@ fun BranchComparatorDialog(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CompareMetricRow(label: String, aVal: String, bVal: String) {
+    val c = MilTheme.colors
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = c.tintaMuted, modifier = Modifier.weight(0.95f))
+        Text(aVal, style = MaterialTheme.typography.labelMedium, color = c.tinta, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        Text(bVal, style = MaterialTheme.typography.labelMedium, color = c.tinta, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
     }
 }
 
@@ -723,17 +823,39 @@ fun SettingsDialog(
                     SettingSwitch(tr(lang, "Idioma Português (desligar = EN)", "Portuguese (off = EN)"), prefs.languagePt) {
                         onUpdatePrefs { p -> p.copy(languagePt = it) }
                     }
-                    SettingSwitch(tr(lang, "Áudio Procedural (SoundScape)", "Procedural SoundScape"), prefs.audioEnabled) {
+                    SettingSwitch(tr(lang, "Áudio Procedural & Música Adaptativa", "Procedural Audio & Adaptive Music"), prefs.audioEnabled) {
                         onUpdatePrefs { p -> p.copy(audioEnabled = it) }
+                    }
+                    if (prefs.audioEnabled) {
+                        VolumeSliderRow(tr(lang, "Música", "Music"), prefs.musicVolume) { v -> onUpdatePrefs { it.copy(musicVolume = v) } }
+                        VolumeSliderRow(tr(lang, "Ambiente", "Ambience"), prefs.ambienceVolume) { v -> onUpdatePrefs { it.copy(ambienceVolume = v) } }
+                        VolumeSliderRow(tr(lang, "Efeitos (SFX)", "SFX"), prefs.sfxVolume) { v -> onUpdatePrefs { it.copy(sfxVolume = v) } }
                     }
                     SettingSwitch(tr(lang, "Feedback Tátil (Háptica)", "Haptic Feedback"), prefs.hapticsEnabled) {
                         onUpdatePrefs { p -> p.copy(hapticsEnabled = it) }
                     }
-                    SettingSwitch(tr(lang, "Reduzir Movimento (Economia Bateria)", "Reduce Motion (Battery Saver)"), prefs.reduceMotion) {
+                    SettingSwitch(tr(lang, "Modo Canhoto na Horizontal", "Left-Handed Landscape Rail"), prefs.leftHandedLandscape) {
+                        onUpdatePrefs { p -> p.copy(leftHandedLandscape = it) }
+                    }
+                    SettingSwitch(tr(lang, "Reduzir Movimento (Acessibilidade)", "Reduce Motion (Accessibility)"), prefs.reduceMotion) {
                         onUpdatePrefs { p -> p.copy(reduceMotion = it) }
                     }
 
-                    Text(tr(lang, "Iluminação do Diorama", "Diorama Lighting"), style = MaterialTheme.typography.labelMedium, color = c.tinta)
+                    Text(tr(lang, "Qualidade Gráfica 3D (OpenGL ES 3.0)", "3D Graphics Quality (OpenGL ES 3.0)"), style = MaterialTheme.typography.labelMedium, color = c.tinta)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        GraphicsQuality.entries.forEach { q ->
+                            FilterChip(
+                                selected = prefs.graphicsQuality == q,
+                                onClick = { onUpdatePrefs { it.copy(graphicsQuality = q) } },
+                                label = { Text(tr(lang, q.namePt, q.nameEn)) }
+                            )
+                        }
+                    }
+
+                    Text(tr(lang, "Iluminação do Planeta 3D", "3D Globe Lighting"), style = MaterialTheme.typography.labelMedium, color = c.tinta)
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -823,6 +945,26 @@ fun SettingsDialog(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun VolumeSliderRow(label: String, value: Float, onChange: (Float) -> Unit) {
+    val c = MilTheme.colors
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = c.tintaSecundaria, modifier = Modifier.width(86.dp))
+        Slider(
+            value = value,
+            onValueChange = onChange,
+            valueRange = 0f..1f,
+            colors = SliderDefaults.colors(thumbColor = c.ouro, activeTrackColor = c.acao),
+            modifier = Modifier.weight(1f)
+        )
+        Text("${(value * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = c.tinta, modifier = Modifier.width(36.dp))
     }
 }
 
