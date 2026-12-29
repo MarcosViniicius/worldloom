@@ -1,0 +1,1249 @@
+msgid ""
+msgstr ""
+"Language: pt_BR\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "foundation.location"
+msgstr "Vale da Amora"
+
+msgid "foundation.name"
+msgstr "Mil Margens"
+
+msgid "foundation.mode"
+msgstr "Estudo do vale"
+
+msgid "clock.dawn"
+msgstr "Amanhecer"
+
+msgid "clock.work"
+msgstr "Trabalho"
+
+msgid "clock.distribution"
+msgstr "Distribuição"
+
+msgid "clock.close"
+msgstr "Fechamento"
+
+msgid "clock.date"
+msgstr "Dia {day} · Ano {year}"
+
+msgid "clock.resume"
+msgstr "Continuar"
+
+msgid "clock.pause"
+msgstr "Pausar"
+
+msgid "clock.step"
+msgstr "+1 dia"
+
+msgid "clock.speed"
+msgstr "Velocidade"
+
+msgid "language.switch"
+msgstr "EN"
+
+msgid "language.label"
+msgstr "Mudar idioma para inglês"
+
+msgid "language.save_error"
+msgstr "Idioma alterado. Não foi possível salvar a preferência."
+
+msgid "view.atlas"
+msgstr "Vista do vale"
+
+msgid "view.village"
+msgstr "Vila"
+
+msgid "view.street"
+msgstr "Rua"
+
+msgid "view.person"
+msgstr "Pessoa"
+
+msgid "view.zoom_in"
+msgstr "Aproximar a câmera"
+
+msgid "view.zoom_out"
+msgstr "Afastar a câmera"
+
+msgid "view.reset"
+msgstr "Atlas"
+
+msgid "person.name"
+msgstr "Lia Moura"
+
+msgid "person.role"
+msgstr "Barqueira de Figueira"
+
+msgid "person.inspect"
+msgstr "Ver a ficha de Lia Moura"
+
+msgid "person.follow"
+msgstr "Seguir"
+
+msgid "person.stop"
+msgstr "Parar de seguir"
+
+msgid "person.close"
+msgstr "Fechar"
+
+msgid "flood.enter"
+msgstr "A primeira cheia"
+
+msgid "flood.exit"
+msgstr "Voltar ao vale"
+
+msgid "flood.open"
+msgstr "Abrir"
+
+msgid "flood.keep"
+msgstr "Manter fechada"
+
+msgid "flood.delegate"
+msgstr "Delegar"
+
+msgid "flood.replay"
+msgstr "Repetir a cheia"
+
+msgid "flood.high_water"
+msgstr "Horta baixa alagada"
+
+msgid "flood.question"
+msgstr "12 pessoas, 8 porções por dia. O celeiro guarda 24. Abrir a reserva para cobrir a falta?"
+
+msgid "flood.receded"
+msgstr "A água baixou"
+
+msgid "flood.result"
+msgstr "{delivered} de {demand} porções entregues. {missing} em falta. {reserve} guardadas no celeiro."
+
+msgid "flood.focus"
+msgstr "Ver horta"
+
+msgid "flood.waiting"
+msgstr "O povoado está distribuindo os estoques."
+
+msgid "flood.daily"
+msgstr "Dia {day}. {delivered} entregues, {missing} em falta. Casa do Junco recebeu {junco} da reserva."
+
+msgid "library.title"
+msgstr "Partidas"
+
+msgid "library.save"
+msgstr "Salvar atual"
+
+msgid "library.open"
+msgstr "Abrir partida"
+
+msgid "library.copy"
+msgstr "Duplicar"
+
+msgid "library.new"
+msgstr "Nova cheia"
+
+msgid "library.name"
+msgstr "Nome da partida"
+
+msgid "library.empty"
+msgstr "As partidas da cheia aparecem aqui quando forem salvas."
+
+msgid "library.default_name"
+msgstr "Figueira"
+
+msgid "library.copy_prefix"
+msgstr "Cópia de "
+
+msgid "library.saved"
+msgstr "Partida salva."
+
+msgid "library.copied"
+msgstr "Cópia criada. O original continua na lista."
+
+msgid "library.unreadable"
+msgstr "Não foi possível abrir esta partida."
+
+msgid "library.error"
+msgstr "Não foi possível salvar a partida. Tente de novo."
+
+msgid "library.recovered_entry"
+msgstr "{title} · geração anterior"
+
+msgid "resident.grower"
+msgstr "Agricultor"
+
+msgid "resident.student"
+msgstr "Estudante"
+
+msgid "resident.retired"
+msgstr "Aposentado"
+
+msgid "resident.caregiver"
+msgstr "Cuidadora"
+
+msgid "resident.child"
+msgstr "Criança"
+
+msgid "resident.granary"
+msgstr "Cuida do celeiro"
+
+msgid "resident.craft"
+msgstr "Artesã"
+
+msgid "resident.apprentice"
+msgstr "Aprendiz"
+
+msgid "resident.details"
+msgstr "{role} · {age} anos\n{home}"
+
+msgid "resident.home_amendoeira"
+msgstr "Casa da Amendoeira"
+
+msgid "resident.home_forno"
+msgstr "Casa do Forno"
+
+msgid "resident.home_junco"
+msgstr "Casa do Junco"
+
+msgid "resident.choose"
+msgstr "Escolher morador"
+
+msgid "editor.title"
+msgstr "Rascunhar vale"
+
+msgid "editor.seed"
+msgstr "Semente do vale"
+
+msgid "editor.generate"
+msgstr "Gerar"
+
+msgid "editor.undo"
+msgstr "Desfazer"
+
+msgid "editor.apply"
+msgstr "Aplicar"
+
+msgid "editor.tool"
+msgstr "Ferramenta"
+
+msgid "editor.radius"
+msgstr "Raio do pincel"
+
+msgid "editor.map"
+msgstr "Mapa do vale"
+
+msgid "editor.land"
+msgstr "Terra"
+
+msgid "editor.water"
+msgstr "Água"
+
+msgid "editor.woodland"
+msgstr "Mata"
+
+msgid "editor.found"
+msgstr "Fundar vila"
+
+msgid "editor.found_hint"
+msgstr "Escolha 9 lotes secos próximos da água."
+
+msgid "editor.paint_hint"
+msgstr "Toque no mapa para escolher onde aplicar."
+
+msgid "editor.invalid_seed"
+msgstr "Use um número de 0 a 2147483647."
+
+msgid "editor.done"
+msgstr "Alteração aplicada ao rascunho."
+
+msgid "editor.blocked_found"
+msgstr "A vila precisa de 9 lotes secos e água por perto."
+
+msgid "editor.found_already"
+msgstr "Praça marcada. Abra Família para criar os moradores."
+
+msgid "editor.protected_lot"
+msgstr "A área inclui um lote reservado para a vila."
+
+msgid "editor.undone"
+msgstr "Última alteração desfeita."
+
+msgid "editor.no_undo"
+msgstr "Nenhuma alteração para desfazer."
+
+msgid "editor.seed_short"
+msgstr "Semente"
+
+msgid "editor.single_cell"
+msgstr "1 célula"
+
+msgid "editor.radius_value"
+msgstr "Raio {radius}"
+
+msgid "editor.explore"
+msgstr "Ver em 3D"
+
+msgid "editor.return"
+msgstr "Voltar ao editor"
+
+msgid "editor.generated"
+msgstr "Vale gerado"
+
+msgid "editor.detail"
+msgstr "Detalhe"
+
+msgid "editor.family"
+msgstr "Família"
+
+msgid "editor.raise"
+msgstr "Elevar"
+
+msgid "editor.lower"
+msgstr "Baixar"
+
+msgid "editor.level"
+msgstr "Nivelar"
+
+msgid "editor.geography"
+msgstr "Terreno"
+
+msgid "editor.biomes"
+msgstr "Biomas"
+
+msgid "editor.town"
+msgstr "Vila"
+
+msgid "family.title"
+msgstr "Família fundadora"
+
+msgid "family.confirm"
+msgstr "Salvar família"
+
+msgid "family.add"
+msgstr "Adicionar morador"
+
+msgid "family.remove"
+msgstr "Remover morador"
+
+msgid "family.member"
+msgstr "Morador em edição"
+
+msgid "family.member_number"
+msgstr "Morador {number}"
+
+msgid "family.name"
+msgstr "Nome"
+
+msgid "family.age"
+msgstr "Idade"
+
+msgid "family.pronoun"
+msgstr "Pronome"
+
+msgid "family.outfit"
+msgstr "Traje"
+
+msgid "family.vocation"
+msgstr "Vocação"
+
+msgid "family.trait_one"
+msgstr "Traço 1"
+
+msgid "family.trait_two"
+msgstr "Traço 2"
+
+msgid "family.relationship"
+msgstr "Vínculo"
+
+msgid "family.guardian"
+msgstr "Responsável"
+
+msgid "family.unspecified"
+msgstr "A definir"
+
+msgid "family.she"
+msgstr "Ela"
+
+msgid "family.he"
+msgstr "Ele"
+
+msgid "family.they"
+msgstr "Elu"
+
+msgid "family.river"
+msgstr "Azul-rio"
+
+msgid "family.clay"
+msgstr "Terracota"
+
+msgid "family.fern"
+msgstr "Verde-mata"
+
+msgid "family.gold"
+msgstr "Açafrão"
+
+msgid "family.curious"
+msgstr "Curioso"
+
+msgid "family.dedicated"
+msgstr "Dedicado"
+
+msgid "family.sociable"
+msgstr "Sociável"
+
+msgid "family.prudent"
+msgstr "Prudente"
+
+msgid "family.supportive"
+msgstr "Solidário"
+
+msgid "family.independent"
+msgstr "Independente"
+
+msgid "family.birth"
+msgstr "Filiação"
+
+msgid "family.adoption"
+msgstr "Adoção"
+
+msgid "family.care"
+msgstr "Tutela"
+
+msgid "family.provisions"
+msgstr "{count} de {capacity} vagas. Cada morador usa uma porção e uma dose de água por dia."
+
+msgid "family.invalid"
+msgstr "Confira os dados do morador {number}."
+
+msgid "family.invalid_name"
+msgstr "Informe o nome do morador {number}."
+
+msgid "family.invalid_age"
+msgstr "Informe uma idade entre 0 e 120 para o morador {number}."
+
+msgid "family.invalid_traits"
+msgstr "Escolha traços diferentes para o morador {number}."
+
+msgid "family.invalid_adult"
+msgstr "Marque o morador adulto {number} como independente."
+
+msgid "family.invalid_guardian"
+msgstr "Escolha um responsável adulto e um vínculo para o morador {number}."
+
+msgid "family.invalid_gap"
+msgstr "Na filiação ou adoção, o responsável deve ter pelo menos 16 anos a mais que o morador {number}."
+
+msgid "family.partner"
+msgstr "Parceria"
+
+msgid "family.sibling"
+msgstr "Irmão ou irmã"
+
+msgid "family.none"
+msgstr "Nenhum"
+
+msgid "family.randomize"
+msgstr "Sortear"
+
+msgid "family.invalid_partner"
+msgstr "Parceria inválida para o morador {number}. Deve ser mútua entre adultos não parentes."
+
+msgid "family.invalid_sibling"
+msgstr "Vínculo de irmandade inválido para o morador {number}."
+
+msgid "library.active_tab"
+msgstr "Ativos"
+
+msgid "library.trash_tab"
+msgstr "Lixeira"
+
+msgid "library.trash"
+msgstr "Lixeira"
+
+msgid "library.restore"
+msgstr "Restaurar"
+
+msgid "library.purge"
+msgstr "Excluir"
+
+msgid "library.trashed"
+msgstr "Partida movida para a lixeira."
+
+msgid "library.restored"
+msgstr "Partida restaurada da lixeira."
+
+msgid "library.purged"
+msgstr "Partida excluída definitivamente."
+
+msgid "library.trash_empty"
+msgstr "A lixeira está vazia."
+
+msgid "library.living_tag"
+msgstr "Mundo vivo"
+
+msgid "editor.launch"
+msgstr "Fundar mundo"
+
+msgid "living.subtitle"
+msgstr "Mundo vivo"
+
+msgid "living.date"
+msgstr "Dia {day} · {season}"
+
+msgid "living.exit"
+msgstr "Sair"
+
+msgid "living.default_name"
+msgstr "Novo Vale"
+
+msgid "living.seed_name"
+msgstr "Vale {seed}"
+
+msgid "season.waters"
+msgstr "Águas"
+
+msgid "season.flowers"
+msgstr "Flores"
+
+msgid "season.sun"
+msgstr "Sol"
+
+msgid "season.mist"
+msgstr "Bruma"
+
+msgid "dock.map"
+msgstr "Mapa"
+
+msgid "dock.powers"
+msgstr "Poderes"
+
+msgid "dock.families"
+msgstr "Famílias"
+
+msgid "dock.chronicle"
+msgstr "Crônica"
+
+msgid "dock.climate"
+msgstr "Clima"
+
+msgid "dock.people"
+msgstr "Pessoas"
+
+msgid "dock.paint_mode"
+msgstr "Pintar"
+
+msgid "dock.camera_mode"
+msgstr "Câmera"
+
+msgid "dock.checkpoint"
+msgstr "Marco"
+
+msgid "dock.favorites_only"
+msgstr "Favoritos ★"
+
+msgid "dock.all_people"
+msgstr "Todos"
+
+msgid "dock.add_family"
+msgstr "+ Família"
+
+msgid "dock.order_prompt"
+msgstr "Toque no mapa para dar ordem a {name}."
+
+msgid "dock.person_summary"
+msgstr "{age} anos · {rank} ({vocation})\nHumor {mood} · Saúde {health} · {action}"
+
+msgid "dock.day_short"
+msgstr "D{day}"
+
+msgid "biome.varzea"
+msgstr "Várzea"
+
+msgid "biome.field"
+msgstr "Campo"
+
+msgid "biome.orchard"
+msgstr "Pomar"
+
+msgid "biome.rock"
+msgstr "Serra"
+
+msgid "biome.wetland"
+msgstr "Brejo"
+
+msgid "biome.coast"
+msgstr "Costa"
+
+msgid "biome.steppe"
+msgstr "Estepe"
+
+msgid "power.rain"
+msgstr "Chuva Fértil"
+
+msgid "power.sun"
+msgstr "Sol Dourado"
+
+msgid "power.drought"
+msgstr "Seca"
+
+msgid "power.flood"
+msgstr "Cheia"
+
+msgid "power.lightning"
+msgstr "Raio"
+
+msgid "person.action.inspire"
+msgstr "Inspirar"
+
+msgid "person.action.heal"
+msgstr "Curar"
+
+msgid "person.action.order"
+msgstr "Dar ordem"
+
+msgid "person.action.favorite"
+msgstr "Favoritar"
+
+msgid "rank.apprentice"
+msgstr "Iniciante"
+
+msgid "rank.practitioner"
+msgstr "Praticante"
+
+msgid "rank.master"
+msgstr "Mestre"
+
+msgid "action.settled"
+msgstr "Em casa"
+
+msgid "action.working"
+msgstr "Trabalhando"
+
+msgid "action.resting"
+msgstr "Descansando"
+
+msgid "action.playing"
+msgstr "Brincando"
+
+msgid "action.seeking_shelter"
+msgstr "Buscando abrigo"
+
+msgid "action.inspired"
+msgstr "Inspirado"
+
+msgid "action.healed"
+msgstr "Revigorado"
+
+msgid "action.ordered"
+msgstr "Cumprindo ordem"
+
+msgid "chronicle.founded"
+msgstr "Praça marcada em ({x}, {y})."
+
+msgid "chronicle.power_rain"
+msgstr "Chuva Fértil caiu em ({x}, {y})."
+
+msgid "chronicle.power_sun"
+msgstr "Sol Dourado abençoou ({x}, {y})."
+
+msgid "chronicle.power_drought"
+msgstr "Seca atingiu ({x}, {y})."
+
+msgid "chronicle.power_flood"
+msgstr "Cheia súbita cobriu ({x}, {y})."
+
+msgid "chronicle.power_lightning"
+msgstr "Raio atingiu ({x}, {y})."
+
+msgid "chronicle.power_inspire"
+msgstr "{name} recebeu inspiração ({xp} exp)."
+
+msgid "chronicle.power_heal"
+msgstr "{name} recuperou saúde e vigor."
+
+msgid "chronicle.direct_order"
+msgstr "{name} seguiu ordem para ({x}, {y})."
+
+msgid "chronicle.union"
+msgstr "{a} e {b} firmaram parceria."
+
+msgid "chronicle.household_arrived"
+msgstr "Nova família com {count} pessoas chegou em ({x}, {y})."
+
+msgid "dock.powers_short"
+msgstr "Poder"
+
+msgid "dock.build"
+msgstr "Obra"
+
+msgid "dock.gov_short"
+msgstr "Gov/$"
+
+msgid "dock.more"
+msgstr "Mais"
+
+msgid "lens.title"
+msgstr "Lentes do mapa"
+
+msgid "lens.normal"
+msgstr "Lente"
+
+msgid "lens.water"
+msgstr "Água"
+
+msgid "lens.wealth"
+msgstr "Riqueza"
+
+msgid "lens.mood"
+msgstr "Humor"
+
+msgid "world.branch"
+msgstr "Outro futuro"
+
+msgid "world.branch_prefix"
+msgstr "Ramo · "
+
+msgid "build.garden"
+msgstr "Horta"
+
+msgid "build.well"
+msgstr "Poço"
+
+msgid "build.woodcamp"
+msgstr "Bosque"
+
+msgid "build.quarry"
+msgstr "Pedreira"
+
+msgid "build.granary"
+msgstr "Celeiro"
+
+msgid "build.workshop"
+msgstr "Oficina"
+
+msgid "build.market"
+msgstr "Mercado"
+
+msgid "build.school"
+msgstr "Escola"
+
+msgid "build.forge"
+msgstr "Forja"
+
+msgid "build.clinic"
+msgstr "Clínica"
+
+msgid "build.auto"
+msgstr "Auto"
+
+msgid "build.cancel"
+msgstr "Cancelar"
+
+msgid "build.status"
+msgstr "Era {era} · M {wood} · P {stone} · {coins} $"
+
+msgid "build.queued"
+msgstr "Na fila"
+
+msgid "build.in_progress"
+msgstr "Em obra"
+
+msgid "build.no_route"
+msgstr "Sem rota"
+
+msgid "gov.summary"
+msgstr "Era {era} · Cofre {coins} $ · Confiança {trust}"
+
+msgid "tax.income.label"
+msgstr "Imposto de ofício ({rate}%)"
+
+msgid "tax.market.label"
+msgstr "Tarifa de mercado ({rate}%)"
+
+msgid "tax.preview.balance"
+msgstr "Prévia: +{coins} $/est"
+
+msgid "tax.warning.protest"
+msgstr "Risco de protesto"
+
+msgid "city.festival.start"
+msgstr "Festival (15 $)"
+
+msgid "audience.prompt"
+msgstr "Audiência · {faction}"
+
+msgid "audience.faction_households"
+msgstr "Lares da Praça"
+
+msgid "audience.faction_dock"
+msgstr "Guilda do Cais"
+
+msgid "audience.tax_petition"
+msgstr "Os moradores pedem alívio nos impostos altos."
+
+msgid "audience.dock_tariff"
+msgstr "Zerar tarifa de mercado por 1 estação em troca de +20 madeiras?"
+
+msgid "audience.opt_lower_tax"
+msgstr "Baixar 10%"
+
+msgid "audience.opt_hold_tax"
+msgstr "Manter"
+
+msgid "audience.opt_subsidize"
+msgstr "Auxílio 5$"
+
+msgid "audience.opt_waive_tariff"
+msgstr "Zerar +20M"
+
+msgid "audience.opt_compromise"
+msgstr "−5% +10M"
+
+msgid "audience.opt_decline"
+msgstr "Recusar"
+
+msgid "action.protesting"
+msgstr "Em protesto"
+
+msgid "chronicle.build_queued"
+msgstr "Obra iniciada: {kind} em ({x}, {y})."
+
+msgid "chronicle.build_cancelled"
+msgstr "Obra #{id} cancelada com estorno."
+
+msgid "chronicle.build_done"
+msgstr "Obra concluída: {kind}."
+
+msgid "chronicle.demolished"
+msgstr "Estrutura #{id} demolida."
+
+msgid "chronicle.tax_changed"
+msgstr "Impostos ajustados para {craft}% / {tariff}%."
+
+msgid "chronicle.tax_protest"
+msgstr "Protesto na praça com imposto em {rate}%."
+
+msgid "chronicle.tax_exodus"
+msgstr "Família iniciou êxodo por pressão fiscal."
+
+msgid "chronicle.audience_opened"
+msgstr "Nova audiência aguarda na praça."
+
+msgid "chronicle.audience_resolved"
+msgstr "Audiência decidida (opção {option})."
+
+msgid "chronicle.festival"
+msgstr "Festival das Águas celebrado na praça."
+
+msgid "chronicle.house_upgraded"
+msgstr "Casa evoluiu para o nível {level}."
+
+msgid "chronicle.era_unlocked"
+msgstr "Nova Era alcançada: Era {era}!"
+
+msgid "editor.format"
+msgstr "Formato do mapa"
+
+msgid "geo.valley"
+msgstr "Vale"
+
+msgid "geo.archipelago"
+msgstr "Arquipélago"
+
+msgid "geo.plateau"
+msgstr "Planalto"
+
+msgid "geo.delta"
+msgstr "Delta"
+
+msgid "power.meteor"
+msgstr "Meteorito"
+
+msgid "power.quake"
+msgstr "Tremor"
+
+msgid "power.frost"
+msgstr "Geada"
+
+msgid "power.pollinators"
+msgstr "Abelhas"
+
+msgid "build.customs"
+msgstr "Alfândega"
+
+msgid "build.academy"
+msgstr "Ofícios"
+
+msgid "build.library"
+msgstr "Biblioteca"
+
+msgid "build.floodgate"
+msgstr "Comporta"
+
+msgid "build.lighthouse"
+msgstr "Farol"
+
+msgid "dock.codex"
+msgstr "Códice"
+
+msgid "codex.summary"
+msgstr "Códice · Biomas {biomes}/8 · Eras {eras}/6 · Formatos {formats}/4\nPoderes {powers} · Obras {structures}"
+
+msgid "chronicle.power_meteor"
+msgstr "Meteorito de minério caiu em ({x}, {y})."
+
+msgid "chronicle.power_quake"
+msgstr "Tremor de terra abalou ({x}, {y})."
+
+msgid "chronicle.power_frost"
+msgstr "Geada cobriu ({x}, {y})."
+
+msgid "chronicle.power_fauna"
+msgstr "Fauna espalhada em ({x}, {y})."
+
+msgid "chronicle.memorial"
+msgstr "{name} partiu aos {age} anos; sua história permanece."
+
+msgid "gov.regime"
+msgstr "Regime político"
+
+msgid "regime.assembly"
+msgstr "Assembleia"
+
+msgid "regime.council"
+msgstr "Conselho"
+
+msgid "regime.dynasty"
+msgstr "Dinastia"
+
+msgid "regime.direct"
+msgstr "Direta"
+
+msgid "gov.election"
+msgstr "Eleição"
+
+msgid "gov.golden_peace"
+msgstr "Paz Dourada"
+
+msgid "chronicle.golden_peace"
+msgstr "Paz Dourada encerrando hostilidades regionais."
+
+msgid "chronicle.regime_changed"
+msgstr "Regime alterado para {regime}."
+
+msgid "chronicle.law_changed"
+msgstr "Lei municipal #{law} atualizada para opção {option}."
+
+msgid "chronicle.election"
+msgstr "Eleição concluída com {voters} eleitores adultos."
+
+msgid "chronicle.neighbor_city"
+msgstr "Cidade vizinha registrada: {name}."
+
+msgid "chronicle.trade_started"
+msgstr "Rota comercial aberta ({custody} $ em custódia)."
+
+msgid "chronicle.trade_broken"
+msgstr "Rota #{id} rompida com estorno de custódia."
+
+msgid "chronicle.trade_completed"
+msgstr "Caravana comercial concluída com sucesso."
+
+msgid "chronicle.alliance"
+msgstr "Aliança firmada com a cidade #{id}."
+
+msgid "chronicle.dispute_started"
+msgstr "Disputa de fronteira iniciada com a cidade #{id}."
+
+msgid "chronicle.border_shifted"
+msgstr "Marco de fronteira ocupado por {name}."
+
+msgid "build.river_academy"
+msgstr "Academia"
+
+msgid "dock.options"
+msgstr "Opções"
+
+msgid "opt.theme_light"
+msgstr "Tema: Claro"
+
+msgid "opt.theme_dark"
+msgstr "Tema: Escuro"
+
+msgid "opt.atmo_morning"
+msgstr "Luz: Manhã"
+
+msgid "opt.atmo_lanterns"
+msgstr "Luz: Lanternas"
+
+msgid "opt.motion_normal"
+msgstr "Mov.: Normal"
+
+msgid "opt.motion_reduced"
+msgstr "Mov.: Reduzido"
+
+msgid "opt.haptics_on"
+msgstr "Háptica: Lig."
+
+msgid "opt.haptics_off"
+msgstr "Háptica: Desl."
+
+msgid "stories.open_menu"
+msgstr "Histórias"
+
+msgid "stories.title"
+msgstr "Histórias de lançamento"
+
+msgid "stories.play"
+msgstr "Jogar"
+
+msgid "story.first_flood.title"
+msgstr "A primeira cheia"
+
+msgid "story.first_flood.desc"
+msgstr "12 moradores, 6 dias de cheia na horta baixa e uma reserva estratégica."
+
+msgid "story.two_wells.title"
+msgstr "A ilha dos dois poços"
+
+msgid "story.two_wells.desc"
+msgstr "Arquipélago em seca inicial com pedra escassa para manter dois bairros."
+
+msgid "story.two_cities.title"
+msgstr "A ponte de duas cidades"
+
+msgid "story.two_cities.desc"
+msgstr "Delta rico em madeira em pacto de paz para erguer rotas com Porto Pedra."
+
+msgid "story.tariff_revolt.title"
+msgstr "A revolta da tarifa"
+
+msgid "story.tariff_revolt.desc"
+msgstr "Cofre vazio e 35% de imposto: recupere a confiança acima de 70."
+
+msgid "story.copper_star.title"
+msgstr "A estrela de cobre"
+
+msgid "story.copper_star.desc"
+msgstr "Um meteorito de minério cai na fronteira do planalto rumo à Era 4."
+
+msgid "compare.open"
+msgstr "Comparar A/B"
+
+msgid "compare.title"
+msgstr "Comparador de futuros"
+
+msgid "compare.pick_branch"
+msgstr "Escolher outro futuro"
+
+msgid "compare.empty"
+msgstr "Ramifique ou salve outro mundo vivo para comparar futuros lado a lado."
+
+msgid "compare.day"
+msgstr "Dia"
+
+msgid "compare.era"
+msgstr "Era"
+
+msgid "compare.pop"
+msgstr "Moradores"
+
+msgid "compare.coins"
+msgstr "Cofre ($)"
+
+msgid "compare.food"
+msgstr "Comida"
+
+msgid "compare.trust"
+msgstr "Confiança"
+
+msgid "compare.homes2"
+msgstr "Lares Nv.2+"
+
+msgid "compare.works"
+msgstr "Obras"
+
+msgid "backup.export"
+msgstr "Exportar JSON"
+
+msgid "backup.saved"
+msgstr "Cópia salva em {file}."
+
+msgid "backup.error"
+msgstr "Não foi possível exportar agora."
+
+msgid "credits.summary"
+msgstr "Mil Margens 1.0 · Motor Godot 4.8 (MIT) · Simulação e arte autorais."
+
+msgid "build.monumental_bridge"
+msgstr "Ponte Monum."
+
+msgid "opt.sound_on"
+msgstr "Som: Ligado"
+
+msgid "opt.sound_off"
+msgstr "Som: Desl."
+
+msgid "opt.text_scale"
+msgstr "Texto: {pct}%"
+
+msgid "dynasty.open"
+msgstr "Árvore"
+
+msgid "dynasty.title"
+msgstr "Árvore genealógica"
+
+msgid "dynasty.living"
+msgstr "Vivo(a)"
+
+msgid "dynasty.memorial"
+msgstr "Memorial"
+
+msgid "dynasty.guardian"
+msgstr "Responsável"
+
+msgid "dynasty.partner"
+msgstr "Parceria"
+
+msgid "dynasty.siblings"
+msgstr "Irmãos"
+
+msgid "dynasty.children"
+msgstr "Filhos e tutelados"
+
+msgid "dynasty.memorials"
+msgstr "Memoriais do lar"
+
+msgid "living.vitals_bar"
+msgstr "Era {era} · {pop} mor. · {food} com. · {coins} $ · Conf. {trust}"
+
+msgid "goal.reach_era2"
+msgstr "Meta: 2 obras ({progress}/{target})"
+
+msgid "goal.build_market"
+msgstr "Meta: Mercado ({progress}/{target})"
+
+msgid "goal.reach_era4"
+msgstr "Meta: Era 4 ({progress}/{target})"
+
+msgid "goal.treasury_goal"
+msgstr "Meta: 120 $ ({progress}/{target})"
+
+msgid "goal.reach_era6"
+msgstr "Meta: Era 6 ({progress}/{target})"
+
+msgid "chronicle.branch_unlocked"
+msgstr "Maestria avançou em {branch}."
+
+msgid "branch.water"
+msgstr "Água"
+
+msgid "branch.ports"
+msgstr "Portos"
+
+msgid "branch.metal"
+msgstr "Ofícios"
+
+msgid "branch.trade"
+msgstr "Comércio"
+
+msgid "branch.wisdom"
+msgstr "Sabedoria"
+
+msgid "branch.order"
+msgstr "Ordem"
+
+msgid "gov.tab_taxes"
+msgstr "Impostos"
+
+msgid "gov.tab_laws"
+msgstr "Leis (11)"
+
+msgid "gov.tab_diplomacy"
+msgstr "Diplomacia"
+
+msgid "law.opt_0"
+msgstr "Branda"
+
+msgid "law.opt_1"
+msgstr "Moderada"
+
+msgid "law.opt_2"
+msgstr "Firme"
+
+msgid "law.granary"
+msgstr "Celeiro"
+
+msgid "law.food"
+msgstr "Alimentos"
+
+msgid "law.workday"
+msgstr "Jornada"
+
+msgid "law.housing"
+msgstr "Moradia"
+
+msgid "law.plaza"
+msgstr "Praça noturna"
+
+msgid "law.school"
+msgstr "Ensino"
+
+msgid "law.migration"
+msgstr "Imigração"
+
+msgid "law.forest"
+msgstr "Florestas"
+
+msgid "law.succession"
+msgstr "Sucessão"
+
+msgid "law.trade"
+msgstr "Alfândega"
+
+msgid "law.guard"
+msgstr "Guarda"
+
+msgid "dip.found_neighbor"
+msgstr "Nova vizinha"
+
+msgid "dip.start_route"
+msgstr "Rota (10$)"
+
+msgid "dip.ally"
+msgstr "Aliança"
+
+msgid "dip.break_route"
+msgstr "Romper rota"
+
+msgid "dip.dispute"
+msgstr "Disputa"
+
+msgid "dip.no_neighbors"
+msgstr "Nenhuma cidade vizinha próxima. Funde uma para comerciar."
+
+msgid "dip.status_line"
+msgstr "{count} vizinha(s) · {name} (rel. {rel}, {state}) · Rotas: {routes}"
+
+msgid "dip.state_neutral"
+msgstr "Neutra"
+
+msgid "dip.state_allied"
+msgstr "Aliada"
+
+msgid "dip.state_dispute"
+msgstr "Em disputa"
+
+msgid "home.new_world"
+msgstr "Novo mundo"
+
+msgid "dock.banner_power"
+msgstr "Toque no mapa: {name} ({area})"
+
+msgid "dock.banner_camera"
+msgstr "Câmera livre — arraste ou dê zoom"
+
+msgid "dock.banner_build"
+msgstr "Toque no mapa: {name} ({wood}M {stone}P {coins}$)"
+
+msgid "dock.hide_sheet"
+msgstr "Ver mapa"

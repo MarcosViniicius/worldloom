@@ -1,0 +1,36 @@
+config_version=5
+
+[application]
+
+config/name="Mil Margens"
+config/icon="res://assets/icon.png"
+config/version="1.0.0-rc1"
+run/main_scene="res://app/foundation.tscn"
+config/quit_on_go_back=false
+config/features=PackedStringArray("4.8", "GL Compatibility")
+
+[display]
+
+window/size/window_width_override=390
+window/size/window_height_override=760
+window/size/viewport_width=360
+window/size/viewport_height=360
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+window/handheld/orientation=6
+window/ios/hide_home_indicator=false
+window/ios/suppress_ui_gesture=false
+
+[internationalization]
+
+locale/fallback="en"
+locale/translations=PackedStringArray("res://i18n/en.po", "res://i18n/pt_BR.po")
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/vram_compression/import_etc2_astc=true
+limits/opengl/max_lights_per_object=2
+limits/opengl/max_renderable_lights=8
+environment/defaults/default_clear_color=Color(0.937, 0.910, 0.847, 1)

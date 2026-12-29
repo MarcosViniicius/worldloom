@@ -1,0 +1,27 @@
+name: Godot foundation
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  headless:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch Godot 4.8
+        run: |
+          base=https://github.com/godotengine/godot-builds/releases/download/4.8-stable
+          archive=Godot_v4.8-stable_linux.x86_64.zip
+          curl --fail --silent --show-error --location --retry 3 "$base/$archive" --output "$archive"
+          curl --fail --silent --show-error --location --retry 3 "$base/SHA512-SUMS.txt" --output SHA512-SUMS.txt
+          grep -F "  $archive" SHA512-SUMS.txt | sha512sum --check
+          unzip -q "$archive"
+          ./Godot_v4.8-stable_linux.x86_64 --version
+      - name: Import and verify
+        run: |
+          set -o pipefail
+          ./Godot_v4.8-stable_linux.x86_64 --headless --path game --import 2>&1 | tee import.log
+          ./Godot_v4.8-stable_linux.x86_64 --headless --path game --script res://tests/run_all.gd 2>&1 | tee tests.log
+          if grep -E 'SCRIPT ERROR:|ERROR:' import.log tests.log; then exit 1; fi

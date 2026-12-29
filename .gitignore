@@ -1,0 +1,7 @@
+/game/.godot/
+/builds/
+/game/export_credentials.cfg
+*.keystore
+*.jks
+*.p12
+*.mobileprovision
