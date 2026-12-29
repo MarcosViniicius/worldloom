@@ -298,6 +298,8 @@ data class Resident(
     val householdId: Int,
     val vocation: Vocation,
     val masteryXp: Int = 0,
+    val intelligence: Int = 55,
+    val inventionsCount: Int = 0,
     val trait1: ResidentTrait = ResidentTrait.DEDICATED,
     val trait2: ResidentTrait = ResidentTrait.PRUDENT,
     val food: Int = 85,
@@ -315,6 +317,8 @@ data class Resident(
     val orderTargetX: Int? = null,
     val orderTargetY: Int? = null,
     val inspiredDays: Int = 0,
+    val activityCode: String = "work", // sleep, eat, work, craft, build, study, invent, social, heal
+    val carriedGood: String = "", // "", wood, stone, food, ore, fish, scroll
     val statusPt: String = "Construindo e colhendo",
     val statusEn: String = "Building & harvesting",
     val worldX: Float = 48f,
@@ -323,12 +327,14 @@ data class Resident(
     val targetY: Float = 44f
 ) {
     fun masteryRankPt(): String = when {
+        intelligence >= 82 || inventionsCount >= 1 -> "Gênio"
         masteryXp >= 120 -> "Mestre"
         masteryXp >= 30 -> "Praticante"
         else -> "Iniciante"
     }
 
     fun masteryRankEn(): String = when {
+        intelligence >= 82 || inventionsCount >= 1 -> "Genius"
         masteryXp >= 120 -> "Master"
         masteryXp >= 30 -> "Journeyman"
         else -> "Novice"
@@ -605,6 +611,7 @@ data class WorldSnapshot(
     val constitution: WorldConstitution = WorldConstitution(),
 
     val specializationMarks: Map<String, Int> = emptyMap(),
+    val knowledgePoints: Int = 0,
 
     // Entities
     val plazaX: Int = WORLD_SIZE / 2,

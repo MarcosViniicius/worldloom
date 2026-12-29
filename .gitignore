@@ -1,7 +1,45 @@
-/game/.godot/
-/builds/
-/game/export_credentials.cfg
+# Android / Gradle / Kotlin build outputs and caches
+.gradle/
+.kotlin/
+.build-outputs/
+build/
+**/build/
+app/build/
+.cxx/
+.externalNativeBuild/
+captures/
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+*.hprof
+
+# IDE & Editor files
+.idea/
+*.iml
+.vscode/
+*.swp
+*.swo
+*~
+
+# Local environment & temporary files
+local.properties
+*.log
+*.tmp
+*.temp
+*.bak
+.DS_Store
+Thumbs.db
+
+# Signing keys & secrets
 *.keystore
 *.jks
 *.p12
 *.mobileprovision
+.env
+
+# Godot engine artifacts
+/game/.godot/
+/builds/
+/game/export_credentials.cfg

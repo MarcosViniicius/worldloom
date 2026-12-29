@@ -120,7 +120,7 @@ fun BuildSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
-                                .clickable(enabled = unlocked) { onSelectBuild(if (active) null else type) }
+                                .clickable { onSelectBuild(if (active) null else type) }
                                 .testTag("build_${type.name.lowercase()}")
                         ) {
                             Row(

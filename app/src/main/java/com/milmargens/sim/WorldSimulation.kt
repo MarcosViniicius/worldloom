@@ -154,6 +154,13 @@ object WorldSimulation {
             }
         }
 
+        val dawnResidents = assignResidentRoutines(
+            w = w.copy(structures = structures, firstFlood = firstFlood),
+            phase = TurnPhase.DAWN,
+            rng = rng,
+            newDay = w.day
+        )
+
         val updated = w.copy(
             turnPhase = TurnPhase.WORK,
             terrainRevision = if (terrainChanged) w.terrainRevision + 1 else w.terrainRevision,
@@ -163,6 +170,7 @@ object WorldSimulation {
             moisture = moist,
             firstFlood = firstFlood,
             structures = structures,
+            residents = dawnResidents,
             activeAudience = audience,
             chronicle = chronicle.take(40),
             nextEntityId = nextId
@@ -184,7 +192,7 @@ object WorldSimulation {
             (if (housingLaw == 2) 1.15f else 1.0f)
 
         if (w.firstFlood.active && w.day <= 6) {
-            val movedResidents = moveResidentsDeterministically(w, rng)
+            val movedResidents = assignResidentRoutines(w, TurnPhase.WORK, rng, w.day)
             return SimulationStepResult(
                 w.copy(turnPhase = TurnPhase.DISTRIBUTION, foodFree = w.foodFree + 8, lastDailyFoodProduced = 8, residents = movedResidents)
             )
@@ -204,11 +212,13 @@ object WorldSimulation {
         val envLaw = w.lawOption(MunicipalLaw.ENVIRONMENT)
 
         val structures = w.structures.toMutableList()
+        val activeBuilders = workingAdults.count { it.vocation == Vocation.BUILDER }
         val incompleteIdx = structures.indexOfFirst { !it.isComplete && it.ownerCityId == 0 }
         if (incompleteIdx >= 0 && workingAdults.isNotEmpty()) {
             val st = structures[incompleteIdx]
             val regimeBuildBonus = if (w.regime == GovernmentRegime.DIRECT_ADMIN || w.regime == GovernmentRegime.ELECTED_COUNCIL) 1 else 0
-            val step = 1 + (if (workShiftLaw == 2) 1 else 0) + (if (w.budget.publicWorks >= 30) 1 else 0) + (if (metalMarks >= 2) 1 else 0) + regimeBuildBonus
+            val builderHelp = min(2, activeBuilders)
+            val step = 1 + builderHelp + (if (workShiftLaw == 2) 1 else 0) + (if (w.budget.publicWorks >= 30) 1 else 0) + (if (metalMarks >= 2) 1 else 0) + regimeBuildBonus
             structures[incompleteIdx] = st.copy(buildProgress = min(st.maxProgress, st.buildProgress + step))
         }
 
@@ -290,24 +300,79 @@ object WorldSimulation {
             }
         }
 
-        val baseXp = 1 + (if (structures.any { (it.type == StructureType.SCHOOL || it.type == StructureType.TRADE_SCHOOL) && it.isComplete }) 1 else 0) +
-            (if (w.budget.healthEducation >= 30) 1 else 0)
-        val movedResidents = moveResidentsDeterministically(w, rng).map { r ->
+        val hasSchool = structures.any { (it.type == StructureType.SCHOOL || it.type == StructureType.TRADE_SCHOOL || it.type == StructureType.LIBRARY) && it.isComplete && it.ownerCityId == 0 }
+        val baseXp = 1 + (if (hasSchool) 1 else 0) + (if (w.budget.healthEducation >= 30) 1 else 0)
+        var knowledgeGain = 0
+        var inventionPt: String? = null
+        var inventionEn: String? = null
+        val inventionVfx = mutableListOf<VfxEvent>()
+        val chronicle = w.chronicle.toMutableList()
+        var nextId = w.nextEntityId
+        val nowMs = System.currentTimeMillis()
+
+        val routedResidents = assignResidentRoutines(w.copy(structures = structures), TurnPhase.WORK, rng, w.day)
+        val updatedResidents = routedResidents.map { r ->
             if (!r.isAlive) r else {
                 val extraXp = when {
                     eduLaw == 1 && r.masteryXp < 30 -> 2
                     eduLaw == 2 && (r.vocation == Vocation.BUILDER || r.vocation == Vocation.MINER_SMITH || r.vocation == Vocation.HEALER) -> 2
                     else -> 0
                 }
+                val studyBonus = if ((r.vocation == Vocation.SCHOLAR || r.age in 6..17 || hasSchool) && rng.nextFloat() < 0.28f) 1 else 0
+                val nextInt = min(100, r.intelligence + studyBonus + (if (r.inspiredDays > 0) 1 else 0))
+
+                // Genius Breakthrough Check!
+                var nextInv = r.inventionsCount
+                var nextActivity = r.activityCode
+                var nextStatusPt = r.statusPt
+                var nextStatusEn = r.statusEn
+                var nextCarry = r.carriedGood
+                val geniusChance = when {
+                    r.inspiredDays > 0 && nextInt >= 68 -> 0.18f
+                    nextInt >= 82 -> 0.08f
+                    nextInt >= 72 && hasSchool -> 0.04f
+                    else -> 0f
+                }
+                if (!w.firstFlood.active && inventionPt == null && geniusChance > 0f && rng.nextFloat() < geniusChance) {
+                    val discoveries = listOf(
+                        "Roda d'Água Aluvial" to "Alluvial Waterwheel",
+                        "Leme Fluvial Duplo" to "Twin River Rudder",
+                        "Fole de Cobre" to "Copper Smelter Bellows",
+                        "Alvenaria em Arco" to "Arched Masonry",
+                        "Herbário das Margens" to "Riverside Herbarium",
+                        "Bússola de Marés" to "Tidal Compass",
+                        "Rotação de Várzea" to "Floodplain Crop Rotation"
+                    )
+                    val (dPt, dEn) = discoveries[(r.id + w.day + nextInv) % discoveries.size]
+                    nextInv++
+                    knowledgeGain += 15
+                    producedTools += 1
+                    producedComfort += 1
+                    nextActivity = "invent"
+                    nextCarry = "scroll"
+                    nextStatusPt = "Inventou: $dPt!"
+                    nextStatusEn = "Invented: $dEn!"
+                    inventionPt = "${r.name} criou '$dPt' (+15 Saber, +1 Ferramenta)!"
+                    inventionEn = "${r.name} invented '$dEn' (+15 Knowledge, +1 Tool)!"
+                    inventionVfx += VfxEvent(nextId++, "inspire", r.worldX, r.worldY, 3.0f, nowMs, 1800L)
+                    chronicle.add(0, ChronicleEntry(nextId++, w.day, w.season, w.era, "world", inventionPt!!, inventionEn!!, r.worldX.toInt(), r.worldY.toInt()))
+                }
+
                 r.copy(
                     masteryXp = if (r.age >= 13 && r.sickDays == 0) r.masteryXp + baseXp + extraXp else r.masteryXp,
-                    inspiredDays = max(0, r.inspiredDays - 1)
+                    intelligence = nextInt,
+                    inventionsCount = nextInv,
+                    inspiredDays = max(0, r.inspiredDays - 1),
+                    activityCode = nextActivity,
+                    carriedGood = nextCarry,
+                    statusPt = nextStatusPt,
+                    statusEn = nextStatusEn
                 )
             }
         }
 
         return SimulationStepResult(
-            w.copy(
+            snapshot = w.copy(
                 turnPhase = TurnPhase.DISTRIBUTION,
                 foodFree = min(260, w.foodFree + producedFood + bonusSubsidyFood),
                 waterSupply = producedWater,
@@ -319,12 +384,19 @@ object WorldSimulation {
                 comfortGoods = min(90, w.comfortGoods + producedComfort),
                 treasury = treasury,
                 coinsEmitted = coinsEmitted,
+                knowledgePoints = w.knowledgePoints + knowledgeGain + (if (hasSchool) 1 else 0),
                 lastSeasonRevenue = w.lastSeasonRevenue + dailyTaxIncome,
                 lastDailyFoodProduced = producedFood + bonusSubsidyFood,
                 households = households,
                 structures = structures,
-                residents = movedResidents
-            )
+                residents = updatedResidents,
+                chronicle = chronicle.take(40),
+                nextEntityId = nextId
+            ),
+            vfx = inventionVfx,
+            bannerPt = inventionPt,
+            bannerEn = inventionEn,
+            soundCue = if (inventionPt != null) "era" else null
         )
     }
 
@@ -404,7 +476,9 @@ object WorldSimulation {
         val taxMoodDelta = when { w.craftTaxRate <= 5 -> +3; w.craftTaxRate <= 15 -> +1; w.craftTaxRate <= 25 -> -1; w.craftTaxRate <= 30 -> -4; else -> -7 }
         var herbs = w.herbs
 
-        val updatedResidents = w.residents.map { r ->
+        val distRng = DeterministicRng(w.seed + w.day * 5113L + 3L)
+        val routedForMeals = assignResidentRoutines(w.copy(households = updatedHouseholds, structures = structures), TurnPhase.DISTRIBUTION, distRng, w.day)
+        val updatedResidents = routedForMeals.map { r ->
             if (!r.isAlive) r else {
                 val h = updatedHouseholds.find { it.id == r.householdId }
                 val fed = (h?.foodShortfallToday ?: 0) == 0
@@ -490,51 +564,100 @@ object WorldSimulation {
         val isNewYear = nextYear != w.year
         val nextFestivalDays = max(0, w.festivalDaysLeft - 1)
 
-        // Autonomous WorldBox-style living expansion! Controlled by constitution.autonomousCities & Dynasty/Migration!
-        val expandPeriod = if (w.regime == GovernmentRegime.DYNASTY) 6 else 8
+        // Autonomous WorldBox-style living expansion & societal life!
+        val expandPeriod = if (w.regime == GovernmentRegime.DYNASTY) 5 else 7
         if (!firstFlood.active && w.constitution.autonomousCities && nextDay % expandPeriod == 0) {
             val rng = DeterministicRng(w.seed + nextDay * 211L)
             val migLaw = w.lawOption(MunicipalLaw.MIGRATION)
             val canImmigrate = when (migLaw) {
-                0 -> residents.count { it.isAlive } < 42
+                0 -> residents.count { it.isAlive } < 48
                 1 -> residents.count { it.isAlive } < households.size * 5
-                else -> residents.count { it.isAlive } < 32
+                else -> residents.count { it.isAlive } < 36
             }
-            if (structures.count { it.ownerCityId == 0 } < 42 && households.size < 18) {
+            if (structures.count { it.ownerCityId == 0 } < 46 && households.size < 20) {
                 val spot = findEmptyLandNear(w, structures, w.plazaX, w.plazaY, territoryR - 2, rng)
                 if (spot != null) {
-                    val newType = when (nextDay % 24) {
-                        0 -> StructureType.GARDEN
-                        8 -> StructureType.HOUSE
-                        else -> if (era >= 3) StructureType.WORKSHOP else StructureType.HOUSE
+                    val hasSchool = structures.any { it.type == StructureType.SCHOOL && it.ownerCityId == 0 }
+                    val hasClinic = structures.any { it.type == StructureType.CLINIC && it.ownerCityId == 0 }
+                    val hasTavern = structures.any { it.type == StructureType.TAVERN && it.ownerCityId == 0 }
+                    val hasLibrary = structures.any { it.type == StructureType.LIBRARY && it.ownerCityId == 0 }
+                    val hasForge = structures.any { it.type == StructureType.MINE_FORGE && it.ownerCityId == 0 }
+                    val newType = when {
+                        era >= 3 && !hasSchool -> StructureType.SCHOOL
+                        era >= 4 && !hasClinic -> StructureType.CLINIC
+                        era >= 4 && !hasTavern -> StructureType.TAVERN
+                        era >= 4 && !hasForge -> StructureType.MINE_FORGE
+                        era >= 5 && !hasLibrary -> StructureType.LIBRARY
+                        nextDay % 21 == 0 -> StructureType.GARDEN
+                        nextDay % 14 == 0 -> StructureType.HOUSE
+                        era >= 3 && rng.nextInt(4) == 0 -> StructureType.MARKET
+                        era >= 2 && rng.nextInt(3) == 0 -> StructureType.WORKSHOP
+                        else -> StructureType.HOUSE
                     }
                     structures += Structure(nextId++, newType, spot.first, spot.second, newType.workDays, newType.workDays, builderName = w.cityName, builtDay = nextDay)
                     if (newType == StructureType.HOUSE) {
-                        val hh = Household(households.size + 1, "Casa ${households.size + 1}", spot.first, spot.second, coins = 10)
+                        val hh = Household(households.size + 1, "Casa ${households.size + 1}", spot.first, spot.second, coins = 12)
                         households += hh
                         if (canImmigrate) {
                             val immigrant = WorldFactory.randomResident(nextId++, hh, rng)
-                            residents += if (migLaw == 2) immigrant.copy(masteryXp = 45) else immigrant
+                            residents += if (migLaw == 2) immigrant.copy(masteryXp = 45, intelligence = min(98, immigrant.intelligence + 12)) else immigrant
                         }
                         territoryR = min(24, territoryR + 1)
+                    } else {
+                        chronicle.add(0, ChronicleEntry(nextId++, nextDay, nextSeason, era, "world", "${w.cityName} ergueu ${newType.namePt} por iniciativa cívica.", "${w.cityName} built ${newType.nameEn} through civic initiative.", spot.first, spot.second))
                     }
                 }
             }
             neighbors = neighbors.map { city ->
-                if (structures.count { it.ownerCityId == city.id } < 18) {
+                if (structures.count { it.ownerCityId == city.id } < 22) {
                     val spot = findEmptyLandNear(w, structures, city.x, city.y, city.territoryRadius - 1, rng)
                     if (spot != null) {
-                        val t = if (rng.nextInt(3) == 0) StructureType.GARDEN else StructureType.HOUSE
-                        structures += Structure(nextId++, t, spot.first, spot.second, 2, 2, level = min(3, city.era), builderName = city.name, builtDay = nextDay, ownerCityId = city.id)
+                        val pool = listOf(
+                            StructureType.HOUSE, StructureType.HOUSE, StructureType.GARDEN,
+                            StructureType.WORKSHOP, StructureType.MARKET, StructureType.GUARD_POST,
+                            StructureType.TAVERN, StructureType.WELL
+                        )
+                        val t = pool[rng.nextInt(pool.size)]
+                        structures += Structure(nextId++, t, spot.first, spot.second, t.workDays, t.workDays, level = min(3, city.era), builderName = city.name, builtDay = nextDay, ownerCityId = city.id)
                     }
                 }
                 val cleanCity = if (w.constitution.permanentPeace) city.copy(hasDispute = false) else city
                 cleanCity.copy(
-                    population = min(68, cleanCity.population + rng.nextInt(1, 3)),
+                    population = min(72, cleanCity.population + rng.nextInt(1, 3)),
                     territoryRadius = min(20, cleanCity.territoryRadius + if (nextDay % 16 == 0) 1 else 0),
-                    era = min(6, cleanCity.era + if (nextDay % 40 == 0) 1 else 0)
+                    era = min(6, cleanCity.era + if (nextDay % 36 == 0) 1 else 0)
                 )
             }.toMutableList()
+        }
+
+        // Social evening life: marriages & new families when thriving!
+        if (!firstFlood.active && nextDay % 10 == 0 && residents.count { it.isAlive } < households.size * 5) {
+            val srng = DeterministicRng(w.seed + nextDay * 617L)
+            val singles = residents.filter { it.isAlive && it.age in 19..42 && it.partnerId == null && it.mood >= 72 }
+            if (singles.size >= 2) {
+                val p1 = singles[0]
+                val p2 = singles.firstOrNull { it.id != p1.id && it.householdId != p1.householdId } ?: singles[1]
+                residents = residents.map { r ->
+                    when (r.id) {
+                        p1.id -> r.copy(partnerId = p2.id, mood = min(100, r.mood + 12))
+                        p2.id -> r.copy(partnerId = p1.id, householdId = p1.householdId, mood = min(100, r.mood + 12))
+                        else -> r
+                    }
+                }.toMutableList()
+                chronicle.add(0, ChronicleEntry(nextId++, nextDay, nextSeason, era, "world", "${p1.name} e ${p2.name} formaram família!", "${p1.name} and ${p2.name} formed a household!", p1.worldX.toInt(), p1.worldY.toInt()))
+            } else {
+                val couple = residents.firstOrNull { it.isAlive && it.age in 22..40 && it.partnerId != null && it.mood >= 75 }
+                val home = couple?.let { c -> households.find { it.id == c.householdId } }
+                if (couple != null && home != null && residents.count { it.householdId == home.id } < 5) {
+                    val child = WorldFactory.randomResident(nextId++, home, srng).copy(
+                        age = 1, vocation = Vocation.NONE, parentId = couple.id,
+                        intelligence = min(98, (couple.intelligence + srng.nextInt(5, 22))),
+                        statusPt = "Crescendo em ${home.name}", statusEn = "Growing up in ${home.name}"
+                    )
+                    residents += child
+                    chronicle.add(0, ChronicleEntry(nextId++, nextDay, nextSeason, era, "world", "Nasceu ${child.name} em ${home.name}!", "${child.name} was born in ${home.name}!", home.homeX, home.homeY))
+                }
+            }
         }
 
         val preview = computeTaxPreview(w)
@@ -596,6 +719,14 @@ object WorldSimulation {
                 }
             }.toMutableList()
         }
+
+        val closeRng = DeterministicRng(w.seed + nextDay * 313L)
+        residents = assignResidentRoutines(
+            w.copy(households = households, structures = structures, residents = residents, trust = trust, protestActive = protest),
+            TurnPhase.CLOSING,
+            closeRng,
+            nextDay
+        ).toMutableList()
 
         val candidate = w.copy(
             day = nextDay, turnPhase = TurnPhase.DAWN, season = nextSeason, year = nextYear, era = era, paused = paused,
@@ -722,43 +853,77 @@ object WorldSimulation {
         }
 
         when (tool) {
-            PowerTool.RAISE_TERRAIN -> forEachInBrush { _, _, i ->
-                elev[i] = min(5, elev[i] + 1)
-                if (elev[i] >= 4) biomes[i] = Biome.ROCKY_HIGHLAND.id
-                else if (elev[i] == 2 && biomes[i] == Biome.COAST_MANGROVE.id) biomes[i] = Biome.MEADOW.id
+            PowerTool.RAISE_TERRAIN -> {
+                forEachInBrush { _, _, i ->
+                    elev[i] = min(5, elev[i] + 1)
+                    if (elev[i] >= 4) biomes[i] = Biome.ROCKY_HIGHLAND.id
+                    else if (elev[i] == 2 && biomes[i] == Biome.COAST_MANGROVE.id) biomes[i] = Biome.MEADOW.id
+                }
+                toastPt = "Terreno elevado!"; toastEn = "Terrain raised!"
             }
-            PowerTool.LOWER_TERRAIN -> forEachInBrush { _, _, i ->
-                elev[i] = max(0, elev[i] - 1)
-                if (elev[i] <= 1) biomes[i] = Biome.COAST_MANGROVE.id
+            PowerTool.LOWER_TERRAIN -> {
+                forEachInBrush { _, _, i ->
+                    elev[i] = max(0, elev[i] - 1)
+                    if (elev[i] <= 1) biomes[i] = Biome.COAST_MANGROVE.id
+                }
+                toastPt = "Terreno rebaixado!"; toastEn = "Terrain lowered!"
             }
-            PowerTool.FLATTEN_TERRACE -> forEachInBrush { _, _, i -> elev[i] = targetElev.coerceAtLeast(2) }
+            PowerTool.FLATTEN_TERRACE -> {
+                forEachInBrush { _, _, i -> elev[i] = targetElev.coerceAtLeast(2) }
+                toastPt = "Terraço nivelado!"; toastEn = "Terrace flattened!"
+            }
             PowerTool.DIG_CANAL -> {
                 vfxKind = "flood"; sound = "rain"
                 forEachInBrush { _, _, i -> elev[i] = 1; biomes[i] = Biome.COAST_MANGROVE.id; moist[i] = 100; fire[i] = 0 }
+                toastPt = "Canal fluvial escavado!"; toastEn = "River canal carved!"
             }
             PowerTool.OPEN_SPRING -> {
                 vfxKind = "rain"; sound = "rain"
                 elev[w.idx(cx, cy)] = 1
-                forEachInBrush { _, _, i -> moist[i] = 100 }
+                forEachInBrush { _, _, i -> moist[i] = 100; fire[i] = 0 }
                 toastPt = "Nascente aberta — terra umedecida!"; toastEn = "Fresh spring opened!"
             }
-            PowerTool.BUILD_LEVEE_BRUSH -> forEachInBrush { x, y, i ->
-                if (elev[i] == 2 && structures.none { it.x == x && it.y == y }) {
-                    structures += Structure(nextId++, StructureType.LEVEE, x, y, 2, 2, builderName = w.cityName, builtDay = w.day)
-                    flood[i] = 0
+            PowerTool.BUILD_LEVEE_BRUSH -> {
+                var built = 0
+                forEachInBrush { x, y, i ->
+                    if (elev[i] >= 2 && structures.none { it.x == x && it.y == y }) {
+                        structures += Structure(nextId++, StructureType.LEVEE, x, y, 2, 2, builderName = w.cityName, builtDay = w.day)
+                        flood[i] = 0
+                        built++
+                    }
                 }
+                toastPt = if (built > 0) "$built dique(s) de pedra erguidos!" else "Toque em terra livre para erguer diques."
+                toastEn = if (built > 0) "$built stone levee(s) built!" else "Tap open land to raise levees."
             }
-            PowerTool.BIOME_FLOODPLAIN -> forEachInBrush { _, _, i -> if (elev[i] >= 2) { biomes[i] = Biome.FLOODPLAIN.id; moist[i] = max(moist[i], 75) } }
-            PowerTool.BIOME_MEADOW -> forEachInBrush { _, _, i -> if (elev[i] >= 2) biomes[i] = Biome.MEADOW.id }
-            PowerTool.BIOME_FOREST -> forEachInBrush { _, _, i -> if (elev[i] >= 2) biomes[i] = Biome.DENSE_FOREST.id }
-            PowerTool.BIOME_ORCHARD -> forEachInBrush { _, _, i -> if (elev[i] >= 2) biomes[i] = Biome.ORCHARD.id }
-            PowerTool.BIOME_HIGHLAND -> forEachInBrush { _, _, i -> if (elev[i] >= 2) { biomes[i] = Biome.ROCKY_HIGHLAND.id; elev[i] = max(elev[i], 4) } }
-            PowerTool.BIOME_MARSH -> forEachInBrush { _, _, i -> if (elev[i] >= 2) { biomes[i] = Biome.MARSH.id; moist[i] = 90 } }
-            PowerTool.BIOME_COAST -> forEachInBrush { _, _, i -> biomes[i] = Biome.COAST_MANGROVE.id }
-            PowerTool.BIOME_STEPPE -> forEachInBrush { _, _, i -> if (elev[i] >= 2) { biomes[i] = Biome.ARID_STEPPE.id; moist[i] = 20 } }
-            PowerTool.SPAWN_FISH -> { vfxKind = "rain"; forEachInBrush { _, _, i -> if (elev[i] <= 1) fauna[i] = 1 } }
-            PowerTool.SPAWN_POLLINATORS -> { vfxKind = "sun"; forEachInBrush { _, _, i -> if (elev[i] >= 2) fauna[i] = 2 } }
-            PowerTool.SPAWN_BOARS -> { vfxKind = "sculpt"; forEachInBrush { _, _, i -> if (elev[i] >= 2 && fauna[i] == 0) fauna[i] = 3 } }
+            PowerTool.BIOME_FLOODPLAIN -> { forEachInBrush { _, _, i -> if (elev[i] >= 2) { biomes[i] = Biome.FLOODPLAIN.id; moist[i] = max(moist[i], 75) } }; toastPt = "Bioma: Várzea Fértil"; toastEn = "Biome: Fertile Floodplain" }
+            PowerTool.BIOME_MEADOW -> { forEachInBrush { _, _, i -> if (elev[i] >= 2) biomes[i] = Biome.MEADOW.id }; toastPt = "Bioma: Campo Verde"; toastEn = "Biome: Green Meadow" }
+            PowerTool.BIOME_FOREST -> { forEachInBrush { _, _, i -> if (elev[i] >= 2) biomes[i] = Biome.DENSE_FOREST.id }; toastPt = "Bioma: Floresta Densa"; toastEn = "Biome: Dense Forest" }
+            PowerTool.BIOME_ORCHARD -> { forEachInBrush { _, _, i -> if (elev[i] >= 2) biomes[i] = Biome.ORCHARD.id }; toastPt = "Bioma: Pomar em Flor"; toastEn = "Biome: Blooming Orchard" }
+            PowerTool.BIOME_HIGHLAND -> { forEachInBrush { _, _, i -> if (elev[i] >= 2) { biomes[i] = Biome.ROCKY_HIGHLAND.id; elev[i] = max(elev[i], 4) } }; toastPt = "Bioma: Serra Rochosa"; toastEn = "Biome: Rocky Highland" }
+            PowerTool.BIOME_MARSH -> { forEachInBrush { _, _, i -> if (elev[i] >= 2) { biomes[i] = Biome.MARSH.id; moist[i] = 90 } }; toastPt = "Bioma: Brejo das Águas"; toastEn = "Biome: Marshland" }
+            PowerTool.BIOME_COAST -> { forEachInBrush { _, _, i -> biomes[i] = Biome.COAST_MANGROVE.id }; toastPt = "Bioma: Costa & Mangue"; toastEn = "Biome: Coast & Mangrove" }
+            PowerTool.BIOME_STEPPE -> { forEachInBrush { _, _, i -> if (elev[i] >= 2) { biomes[i] = Biome.ARID_STEPPE.id; moist[i] = 20 } }; toastPt = "Bioma: Estepe Árida"; toastEn = "Biome: Arid Steppe" }
+            PowerTool.SPAWN_FISH -> {
+                vfxKind = "rain"; sound = "rain"
+                var placed = 0
+                forEachInBrush { _, _, i -> if (elev[i] <= 1) { fauna[i] = 1; placed++ } }
+                toastPt = if (placed > 0) "Cardume solto nas águas!" else "Toque na água para soltar peixes."
+                toastEn = if (placed > 0) "Fish shoal released in water!" else "Tap water to spawn fish."
+            }
+            PowerTool.SPAWN_POLLINATORS -> {
+                vfxKind = "sun"; sound = "heal"
+                var placed = 0
+                forEachInBrush { _, _, i -> if (elev[i] >= 2) { fauna[i] = 2; placed++ } }
+                toastPt = if (placed > 0) "Borboletas polinizadoras soltas!" else "Toque em terra firme para polinizadores."
+                toastEn = if (placed > 0) "Pollinators released!" else "Tap dry land for pollinators."
+            }
+            PowerTool.SPAWN_BOARS -> {
+                vfxKind = "sculpt"; sound = "click"
+                var placed = 0
+                forEachInBrush { _, _, i -> if (elev[i] >= 2) { fauna[i] = 3; placed++ } }
+                toastPt = if (placed > 0) "Javalis selvagens soltos na mata!" else "Toque em terra firme para fauna."
+                toastEn = if (placed > 0) "Wild boars released!" else "Tap dry land for boars."
+            }
             PowerTool.FERTILE_RAIN -> {
                 vfxKind = "rain"; sound = "rain"
                 var quenched = false
@@ -768,24 +933,64 @@ object WorldSimulation {
                     if (elev[i] >= 2 && biomes[i] == Biome.ARID_STEPPE.id) biomes[i] = Biome.MEADOW.id
                 }
                 if (quenched) unlocked += "react_rain_fire"
+                toastPt = "Chuva Fértil regou a região!"; toastEn = "Fertile Rain nourished the land!"
             }
             PowerTool.GOLDEN_SUN -> {
                 vfxKind = "sun"; sound = "heal"
-                forEachInBrush { _, _, i -> frost[i] = 0 }
-                residents = residents.map { res -> if (abs(res.worldX - cx) <= r + 4 && abs(res.worldY - cy) <= r + 4) res.copy(mood = min(100, res.mood + 15)) else res }.toMutableList()
+                forEachInBrush { _, _, i -> frost[i] = 0; flood[i] = 0 }
+                residents = residents.map { res ->
+                    if (abs(res.worldX - cx) <= r + 8 && abs(res.worldY - cy) <= r + 8) res.copy(mood = min(100, res.mood + 15)) else res
+                }.toMutableList()
+                toastPt = "Sol Dourado aqueceu terras e moradores!"; toastEn = "Golden Sun warmed lands & citizens!"
             }
             PowerTool.PURE_SPRING -> {
                 vfxKind = "heal"; sound = "heal"
-                forEachInBrush { _, _, i -> if (fauna[i] == 3) fauna[i] = 0; moist[i] = max(moist[i], 65) }
-                residents = residents.map { res -> if (abs(res.worldX - cx) <= r + 5 && abs(res.worldY - cy) <= r + 5) res.copy(sickDays = 0, health = 100, water = 100) else res }.toMutableList()
+                forEachInBrush { _, _, i -> if (fauna[i] == 3) fauna[i] = 0; moist[i] = max(moist[i], 70); fire[i] = 0 }
+                residents = residents.map { res ->
+                    if (abs(res.worldX - cx) <= r + 10 && abs(res.worldY - cy) <= r + 10) res.copy(sickDays = 0, health = 100, water = 100) else res
+                }.toMutableList()
+                toastPt = "Água Pura limpou e curou a região!"; toastEn = "Pure Spring cleansed & healed!"
             }
-            PowerTool.DROUGHT -> { vfxKind = "sun"; sound = "storm"; forEachInBrush { _, _, i -> moist[i] = 8 } }
-            PowerTool.MONSOON_FLOOD -> { vfxKind = "flood"; sound = "storm"; forEachInBrush { _, _, i -> if (elev[i] <= 2) flood[i] = 4 } }
-            PowerTool.LIGHTNING -> { vfxKind = "lightning"; sound = "storm"; val i = w.idx(cx, cy); if (elev[i] >= 2) fire[i] = 5 }
-            PowerTool.FROST -> { vfxKind = "frost"; sound = "storm"; forEachInBrush { _, _, i -> if (elev[i] >= 2) frost[i] = 4 } }
+            PowerTool.DROUGHT -> {
+                vfxKind = "sun"; sound = "storm"
+                forEachInBrush { _, _, i ->
+                    moist[i] = 8; flood[i] = 0
+                    if (elev[i] >= 2 && biomes[i] == Biome.MEADOW.id) biomes[i] = Biome.ARID_STEPPE.id
+                }
+                toastPt = "Seca intensa ressecou o solo!"; toastEn = "Severe drought parched the soil!"
+            }
+            PowerTool.MONSOON_FLOOD -> {
+                vfxKind = "flood"; sound = "storm"
+                forEachInBrush { _, _, i -> if (elev[i] <= 3) { flood[i] = 4; moist[i] = 100; fire[i] = 0 } }
+                toastPt = "Enchente das Monções cobriu a bacia!"; toastEn = "Monsoon Flood surged across the basin!"
+            }
+            PowerTool.LIGHTNING -> {
+                vfxKind = "lightning"; sound = "storm"
+                val boltR = r.coerceIn(1, 3)
+                for (dy in -boltR..boltR) for (dx in -boltR..boltR) {
+                    if (dx * dx + dy * dy <= boltR * boltR) {
+                        val tx = cx + dx; val ty = cy + dy
+                        if (w.inBounds(tx, ty)) {
+                            val idx = w.idx(tx, ty)
+                            if (elev[idx] >= 2) fire[idx] = 5
+                        }
+                    }
+                }
+                toastPt = "Relâmpago atingiu a terra!"; toastEn = "Lightning struck the earth!"
+            }
+            PowerTool.FROST -> {
+                vfxKind = "frost"; sound = "storm"
+                forEachInBrush { _, _, i -> if (elev[i] >= 2) { frost[i] = 4; fire[i] = 0 } }
+                toastPt = "Geada congelou a região!"; toastEn = "Frost froze the region!"
+            }
             PowerTool.EARTHQUAKE -> {
                 vfxKind = "quake"; sound = "storm"
-                forEachInBrush { _, _, i -> if (elev[i] >= 2) { elev[i] = min(5, elev[i] + 1); ore[i] = min(3, ore[i] + 1); biomes[i] = Biome.ROCKY_HIGHLAND.id } }
+                forEachInBrush { _, _, i ->
+                    if (elev[i] >= 2) {
+                        elev[i] = min(5, elev[i] + 1); ore[i] = min(3, ore[i] + 1); biomes[i] = Biome.ROCKY_HIGHLAND.id
+                    }
+                }
+                toastPt = "Terremoto ergueu montanhas e minérios!"; toastEn = "Earthquake raised peaks & ore!"
             }
             PowerTool.ORE_METEORITE -> {
                 vfxKind = "meteor"; sound = "storm"; unlocked += "react_meteor_forge"
@@ -835,14 +1040,53 @@ object WorldSimulation {
             }
             PowerTool.INSPIRE_IDEA -> {
                 vfxKind = "inspire"; sound = "era"
-                residents = residents.map { res -> if (abs(res.worldX - cx) <= r + 5 && abs(res.worldY - cy) <= r + 5) res.copy(masteryXp = res.masteryXp + 30, mood = min(100, res.mood + 20), inspiredDays = 4) else res }.toMutableList()
-                toastPt = "Inspiração lançada! +30 maestria!"; toastEn = "Inspiration cast! +30 mastery!"
+                var hits = 0
+                residents = residents.map { res ->
+                    if (abs(res.worldX - cx) <= r + 10 && abs(res.worldY - cy) <= r + 10) {
+                        hits++
+                        res.copy(
+                            masteryXp = res.masteryXp + 30,
+                            intelligence = min(100, res.intelligence + 14),
+                            mood = min(100, res.mood + 20),
+                            inspiredDays = 5,
+                            activityCode = "invent",
+                            carriedGood = "scroll",
+                            statusPt = "Inspirado a inventar!",
+                            statusEn = "Inspired to invent!"
+                        )
+                    } else res
+                }.toMutableList()
+                if (hits == 0 && residents.isNotEmpty()) {
+                    val targetIdx = residents.indexOfFirst { it.isAlive }
+                    if (targetIdx >= 0) {
+                        val res = residents[targetIdx]
+                        residents[targetIdx] = res.copy(masteryXp = res.masteryXp + 30, intelligence = min(100, res.intelligence + 14), mood = min(100, res.mood + 20), inspiredDays = 5, activityCode = "invent", carriedGood = "scroll", statusPt = "Inspirado a inventar!", statusEn = "Inspired to invent!")
+                        hits = 1
+                    }
+                }
+                toastPt = "Inspiração lançada em $hits morador(es) (+14 Int)!"; toastEn = "Inspired $hits citizen(s) (+14 Int)!"
             }
             PowerTool.HEAL_VIGOR -> {
                 vfxKind = "heal"; sound = "heal"
-                residents = residents.map { res -> if (abs(res.worldX - cx) <= r + 5 && abs(res.worldY - cy) <= r + 5) res.copy(sickDays = 0, health = 100, food = 100, water = 100, rest = 100, mood = min(100, res.mood + 12)) else res }.toMutableList()
+                var healed = 0
+                residents = residents.map { res ->
+                    if (abs(res.worldX - cx) <= r + 10 && abs(res.worldY - cy) <= r + 10) {
+                        healed++
+                        res.copy(sickDays = 0, health = 100, food = 100, water = 100, rest = 100, mood = min(100, res.mood + 12))
+                    } else res
+                }.toMutableList()
+                if (healed == 0) {
+                    residents = residents.map { if (it.isAlive) it.copy(sickDays = 0, health = 100, mood = min(100, it.mood + 8)) else it }.toMutableList()
+                    healed = residents.count { it.isAlive }
+                }
+                toastPt = "Vigor & Cura restauraram $healed morador(es)!"; toastEn = "Heal & Vigor restored $healed citizen(s)!"
             }
-            PowerTool.BOND_FRIENDSHIP -> { vfxKind = "heal"; sound = "heal"; trust = min(100, trust + 6) }
+            PowerTool.BOND_FRIENDSHIP -> {
+                vfxKind = "heal"; sound = "heal"
+                trust = min(100, trust + 6)
+                neighbors = neighbors.map { it.copy(relation = min(100, it.relation + 8)) }.toMutableList()
+                toastPt = "Laço de Amizade! +6 Confiança e +8 Relação!"; toastEn = "Friendship Bond! +6 Trust & +8 Relations!"
+            }
             PowerTool.GOLDEN_PEACE -> {
                 vfxKind = "peace"; sound = "era"; unlocked += "react_golden_peace"; trust = min(100, trust + 12)
                 neighbors = neighbors.map { it.copy(hasDispute = false, isEmbargoed = false, relation = min(100, it.relation + 25)) }.toMutableList()
@@ -863,6 +1107,8 @@ object WorldSimulation {
                     neighbors[nearestIdx] = neighbors[nearestIdx].copy(hasDispute = true, isAllied = false, relation = max(-100, neighbors[nearestIdx].relation - 40))
                     toastPt = "Guerra fronteiriça acesa contra ${neighbors[nearestIdx].name}!"
                     toastEn = "Border war sparked against ${neighbors[nearestIdx].name}!"
+                } else {
+                    toastPt = "Funde um reino vizinho primeiro para acender disputas!"; toastEn = "Found a neighbor kingdom first!"
                 }
             }
         }
@@ -883,12 +1129,35 @@ object WorldSimulation {
     fun placeStructure(w: WorldSnapshot, type: StructureType, x: Int, y: Int, nowMs: Long): SimulationStepResult {
         if (!w.inBounds(x, y)) return SimulationStepResult(w)
         val isWater = w.elevation[w.idx(x, y)] <= 1
-        if (type.onWater && !isWater) return SimulationStepResult(w, bannerPt = "${type.namePt} deve ficar sobre a água.", bannerEn = "${type.nameEn} must be placed on water.")
-        if (!type.onWater && isWater) return SimulationStepResult(w, bannerPt = "Escolha terra firme para ${type.namePt}.", bannerEn = "Pick dry land for ${type.nameEn}.")
-        if (w.structures.any { it.x == x && it.y == y }) return SimulationStepResult(w, bannerPt = "Lote já ocupado.", bannerEn = "Tile already occupied.")
+        val isCoastAccess = type == StructureType.DOCK || type == StructureType.FISHERY || type == StructureType.CUSTOMS_FERRY
+        val nearWater = (-1..1).any { dy -> (-1..1).any { dx -> w.inBounds(x + dx, y + dy) && w.elevation[w.idx(x + dx, y + dy)] <= 1 } }
+        if (isCoastAccess) {
+            if (!isWater && !nearWater) {
+                return SimulationStepResult(w, bannerPt = "${type.namePt} precisa ficar na água ou margem!", bannerEn = "${type.nameEn} must be on water or shoreline!")
+            }
+        } else if (type.onWater && !isWater) {
+            return SimulationStepResult(w, bannerPt = "${type.namePt} deve ficar sobre a água.", bannerEn = "${type.nameEn} must be placed on water.")
+        } else if (!type.onWater && isWater) {
+            return SimulationStepResult(w, bannerPt = "Escolha terra firme para ${type.namePt}.", bannerEn = "Pick dry land for ${type.nameEn}.")
+        }
+        if (w.structures.any { it.x == x && it.y == y }) {
+            return SimulationStepResult(w, bannerPt = "Lote já ocupado.", bannerEn = "Tile already occupied.")
+        }
         val freeBuild = w.mode == GameMode.FREE_SANDBOX
-        if (!freeBuild && (type.era > w.era || w.wood < type.wood || w.stone < type.stone || w.metal < type.metal || w.tools < type.tools || w.treasury < type.coins)) {
-            return SimulationStepResult(w, bannerPt = "Requer Era ${type.era} ou mais recursos.", bannerEn = "Requires Era ${type.era} or more resources.")
+        if (!freeBuild) {
+            if (type.era > w.era) {
+                return SimulationStepResult(w, bannerPt = "Requer Era ${type.era} (atual Era ${w.era}).", bannerEn = "Requires Era ${type.era} (current Era ${w.era}).")
+            }
+            val missing = buildList {
+                if (w.wood < type.wood) add("${type.wood - w.wood}M")
+                if (w.stone < type.stone) add("${type.stone - w.stone}P")
+                if (w.metal < type.metal) add("${type.metal - w.metal}Fe")
+                if (w.tools < type.tools) add("${type.tools - w.tools}F")
+                if (w.treasury < type.coins) add("$${type.coins - w.treasury}")
+            }
+            if (missing.isNotEmpty()) {
+                return SimulationStepResult(w, bannerPt = "Falta: ${missing.joinToString(" ")}", bannerEn = "Need: ${missing.joinToString(" ")}")
+            }
         }
 
         var nextId = w.nextEntityId
@@ -970,10 +1239,17 @@ object WorldSimulation {
         var treasury = w.treasury
         val households = w.households.toMutableList()
         var vfxKind = "inspire"; var sound = "heal"; var msgPt = ""; var msgEn = ""
+        val buildSite = w.structures.firstOrNull { !it.isComplete && it.ownerCityId == 0 }
         val updatedResidents = w.residents.map { r ->
             if (r.id != residentId) r else when (action) {
-                "inspire" -> { msgPt = "${r.name} inspirado (+30 maestria)!"; msgEn = "${r.name} inspired (+30 mastery)!"; r.copy(masteryXp = r.masteryXp + 30, mood = min(100, r.mood + 20), inspiredDays = 4) }
-                "heal" -> { vfxKind = "heal"; msgPt = "${r.name} curado!"; msgEn = "${r.name} healed!"; r.copy(sickDays = 0, health = 100, food = 100, water = 100, rest = 100, mood = min(100, r.mood + 10)) }
+                "inspire" -> {
+                    msgPt = "${r.name} inspirado (+14 Int, +30 Maestria)!"; msgEn = "${r.name} inspired (+14 Int, +30 Mastery)!"
+                    r.copy(masteryXp = r.masteryXp + 30, intelligence = min(100, r.intelligence + 14), mood = min(100, r.mood + 20), inspiredDays = 5, activityCode = "invent", carriedGood = "scroll", statusPt = "Inspirado a criar!", statusEn = "Inspired to invent!")
+                }
+                "heal" -> {
+                    vfxKind = "heal"; msgPt = "${r.name} curado!"; msgEn = "${r.name} healed!"
+                    r.copy(sickDays = 0, health = 100, food = 100, water = 100, rest = 100, mood = min(100, r.mood + 10), activityCode = "heal", statusPt = "Revigorado e saudável", statusEn = "Restored & healthy")
+                }
                 "grant" -> {
                     vfxKind = "sculpt"; sound = "coin"
                     val gift = if (w.mode == GameMode.FREE_SANDBOX) 15 else min(10, treasury)
@@ -986,12 +1262,18 @@ object WorldSimulation {
                     } else r
                 }
                 "favorite" -> { sound = "click"; r.copy(favorited = !r.favorited) }
-                "order_work" -> { sound = "click"; msgPt = "Ordem direta enviada a ${r.name}."; msgEn = "Direct order sent to ${r.name}."; r.copy(activeOrder = "Obras", orderTargetX = w.plazaX, orderTargetY = w.plazaY, targetX = w.plazaX.toFloat(), targetY = w.plazaY.toFloat()) }
+                "order_work" -> {
+                    sound = "click"
+                    val tx = buildSite?.x ?: w.plazaX
+                    val ty = buildSite?.y ?: w.plazaY
+                    msgPt = "${r.name} partiu para ${buildSite?.type?.namePt ?: "a Praça"}!"; msgEn = "${r.name} headed to ${buildSite?.type?.nameEn ?: "Plaza"}!"
+                    r.copy(activeOrder = "Obras", orderTargetX = tx, orderTargetY = ty, targetX = tx.toFloat(), targetY = ty.toFloat(), activityCode = "build", carriedGood = "wood", statusPt = "Em missão de obras", statusEn = "On build mission")
+                }
                 else -> r
             }
         }
         val updated = w.copy(treasury = treasury, households = households, residents = updatedResidents)
-        val emitted = if (action in listOf("inspire", "heal", "grant")) listOf(VfxEvent(w.nextEntityId, vfxKind, target.worldX, target.worldY, 2.5f, nowMs)) else emptyList()
+        val emitted = if (action in listOf("inspire", "heal", "grant", "order_work")) listOf(VfxEvent(w.nextEntityId, vfxKind, target.worldX, target.worldY, 2.5f, nowMs)) else emptyList()
         return SimulationStepResult(updated, emitted, bannerPt = msgPt.ifBlank { null }, bannerEn = msgEn.ifBlank { null }, soundCue = sound)
     }
 
@@ -1042,23 +1324,134 @@ object WorldSimulation {
         }
     }
 
-    private fun moveResidentsDeterministically(w: WorldSnapshot, rng: DeterministicRng): List<Resident> {
-        val workTargets = w.structures.filter { it.isComplete && it.ownerCityId == 0 && it.type != StructureType.ROAD }
+    /**
+     * Assigns each living citizen a realistic daily destination, carried goods, and activity status
+     * without snapping worldX/worldY — the 30fps visual loop walks them smoothly across the terrain!
+     */
+    private fun assignResidentRoutines(
+        w: WorldSnapshot,
+        phase: TurnPhase,
+        rng: DeterministicRng,
+        newDay: Int
+    ): List<Resident> {
+        val cityStructures = w.structures.filter { it.ownerCityId == 0 }
+        val incomplete = cityStructures.filter { !it.isComplete }
+        fun findNearest(types: Set<StructureType>, rx: Float, ry: Float): Structure? =
+            cityStructures
+                .filter { it.isComplete && it.type in types }
+                .minByOrNull { (it.x - rx) * (it.x - rx) + (it.y - ry) * (it.y - ry) }
+
         return w.residents.map { r ->
             if (!r.isAlive) r else {
                 val home = w.households.find { it.id == r.householdId }
-                val dest = when {
-                    r.sickDays > 0 && home != null -> home.homeX.toFloat() to home.homeY.toFloat()
-                    r.orderTargetX != null && r.orderTargetY != null -> r.orderTargetX.toFloat() to r.orderTargetY.toFloat()
-                    w.protestActive && r.trait1 == ResidentTrait.REBEL -> w.plazaX.toFloat() to w.plazaY.toFloat()
-                    workTargets.isNotEmpty() -> {
-                        val pick = workTargets[(r.id + w.day) % workTargets.size]
-                        (pick.x + (rng.nextFloat() - 0.5f) * 1.4f) to (pick.y + (rng.nextFloat() - 0.5f) * 1.4f)
+                val homeX = (home?.homeX ?: w.plazaX).toFloat()
+                val homeY = (home?.homeY ?: w.plazaY).toFloat()
+
+                // Direct manual player order takes precedence until reached
+                if (r.orderTargetX != null && r.orderTargetY != null) {
+                    val dist = abs(r.worldX - r.orderTargetX) + abs(r.worldY - r.orderTargetY)
+                    if (dist > 1.2f) {
+                        return@map r.copy(targetX = r.orderTargetX.toFloat(), targetY = r.orderTargetY.toFloat())
                     }
-                    else -> w.plazaX.toFloat() to w.plazaY.toFloat()
                 }
-                r.copy(worldX = r.worldX + (dest.first - r.worldX) * 0.42f, worldY = r.worldY + (dest.second - r.worldY) * 0.42f, targetX = dest.first, targetY = dest.second)
+
+                // Sick residents seek Clinic or Home
+                if (r.sickDays > 0) {
+                    val clinic = findNearest(setOf(StructureType.CLINIC), r.worldX, r.worldY)
+                    val destX = (clinic?.x?.toFloat() ?: homeX)
+                    val destY = (clinic?.y?.toFloat() ?: homeY)
+                    return@map r.copy(
+                        targetX = destX, targetY = destY,
+                        activityCode = "heal", carriedGood = "",
+                        statusPt = if (clinic != null) "Descansando na Clínica" else "Recuperando em casa",
+                        statusEn = if (clinic != null) "Resting at Clinic" else "Recovering at home",
+                        orderTargetX = null, orderTargetY = null
+                    )
+                }
+
+                when (phase) {
+                    TurnPhase.DAWN -> {
+                        val dest = if (r.age < 15) {
+                            findNearest(setOf(StructureType.SCHOOL, StructureType.LIBRARY), r.worldX, r.worldY)
+                        } else {
+                            findNearest(setOf(StructureType.WELL, StructureType.CISTERN, StructureType.PLAZA), r.worldX, r.worldY)
+                        }
+                        val ox = (rng.nextFloat() - 0.5f) * 1.6f
+                        val oy = (rng.nextFloat() - 0.5f) * 1.6f
+                        r.copy(
+                            targetX = (dest?.x?.toFloat() ?: w.plazaX.toFloat()) + ox,
+                            targetY = (dest?.y?.toFloat() ?: w.plazaY.toFloat()) + oy,
+                            activityCode = if (r.age < 15) "study" else "eat",
+                            carriedGood = if (r.age < 15) "scroll" else "",
+                            statusPt = if (r.age < 15) "Indo à escola matinal" else "Buscando água fresca",
+                            statusEn = if (r.age < 15) "Heading to morning school" else "Fetching morning water",
+                            orderTargetX = null, orderTargetY = null
+                        )
+                    }
+                    TurnPhase.WORK -> {
+                        if (w.protestActive && r.trait1 == ResidentTrait.REBEL) {
+                            return@map r.copy(
+                                targetX = w.plazaX.toFloat() + (rng.nextFloat() - 0.5f) * 2f,
+                                targetY = w.plazaY.toFloat() + (rng.nextFloat() - 0.5f) * 2f,
+                                activityCode = "social", carriedGood = "",
+                                statusPt = "Protestando na Praça!", statusEn = "Protesting at Plaza!"
+                            )
+                        }
+                        val (site, act, good, pt, en) = when (r.vocation) {
+                            Vocation.GROWER -> Quad5(findNearest(setOf(StructureType.GARDEN, StructureType.CORRAL), r.worldX, r.worldY), "work", "food", "Colhendo na horta", "Tending crops")
+                            Vocation.FISHER -> Quad5(findNearest(setOf(StructureType.FISHERY, StructureType.DOCK), r.worldX, r.worldY), "work", "fish", "Pescando no canal", "Fishing along bank")
+                            Vocation.BOATER -> Quad5(findNearest(setOf(StructureType.DOCK, StructureType.CUSTOMS_FERRY, StructureType.BRIDGE), r.worldX, r.worldY), "work", "fish", "Guiando barcas", "Piloting riverboats")
+                            Vocation.BUILDER -> {
+                                val site = incomplete.firstOrNull() ?: findNearest(setOf(StructureType.WORKSHOP, StructureType.FOREST_CAMP), r.worldX, r.worldY)
+                                Quad5(site, "build", "wood", if (incomplete.isNotEmpty()) "Ergue ${site?.type?.namePt ?: "obra"}" else "Carpintaria e reparos", if (incomplete.isNotEmpty()) "Building ${site?.type?.nameEn ?: "site"}" else "Carpentry & upkeep")
+                            }
+                            Vocation.MINER_SMITH -> Quad5(findNearest(setOf(StructureType.MINE_FORGE, StructureType.QUARRY, StructureType.WORKSHOP), r.worldX, r.worldY), "craft", "ore", "Fundindo cobre e pedra", "Smelting ore & stone")
+                            Vocation.MERCHANT -> Quad5(findNearest(setOf(StructureType.MARKET, StructureType.GRANARY), r.worldX, r.worldY), "craft", "food", "Negociando no mercado", "Trading at market")
+                            Vocation.HEALER -> Quad5(findNearest(setOf(StructureType.CLINIC, StructureType.GARDEN), r.worldX, r.worldY), "heal", "food", "Colhendo ervas curativas", "Gathering healing herbs")
+                            Vocation.SCHOLAR -> Quad5(findNearest(setOf(StructureType.LIBRARY, StructureType.SCHOOL, StructureType.TRADE_SCHOOL, StructureType.MONUMENT_ACADEMY), r.worldX, r.worldY), if (r.intelligence >= 76) "invent" else "study", "scroll", "Pesquisando e ensinando", "Researching & teaching")
+                            Vocation.GUARD -> Quad5(findNearest(setOf(StructureType.GUARD_POST, StructureType.PALISADE, StructureType.PLAZA), r.worldX, r.worldY), "work", "", "Patrulhando fronteiras", "Patrolling borders")
+                            Vocation.NONE -> {
+                                val school = findNearest(setOf(StructureType.SCHOOL, StructureType.LIBRARY), r.worldX, r.worldY)
+                                Quad5(school, if (school != null) "study" else "social", if (school != null) "scroll" else "", if (school != null) "Estudando na escola" else "Brincando na praça", if (school != null) "Studying at school" else "Playing at plaza")
+                            }
+                        }
+                        val ox = (rng.nextFloat() - 0.5f) * 1.4f
+                        val oy = (rng.nextFloat() - 0.5f) * 1.4f
+                        val tx = ((site?.x ?: (w.plazaX + ((r.id * 3 + newDay) % 5) - 2))).toFloat() + ox
+                        val ty = ((site?.y ?: (w.plazaY + ((r.id * 5 + newDay) % 5) - 2))).toFloat() + oy
+                        r.copy(targetX = tx, targetY = ty, activityCode = act, carriedGood = good, statusPt = pt, statusEn = en)
+                    }
+                    TurnPhase.DISTRIBUTION -> {
+                        val hub = findNearest(setOf(StructureType.MARKET, StructureType.GRANARY, StructureType.PLAZA), r.worldX, r.worldY)
+                        r.copy(
+                            targetX = (hub?.x?.toFloat() ?: homeX) + (rng.nextFloat() - 0.5f) * 1.3f,
+                            targetY = (hub?.y?.toFloat() ?: homeY) + (rng.nextFloat() - 0.5f) * 1.3f,
+                            activityCode = "eat", carriedGood = "food",
+                            statusPt = "Pegando provisões", statusEn = "Collecting rations"
+                        )
+                    }
+                    TurnPhase.CLOSING -> {
+                        val socialSpot = if ((r.id + newDay) % 2 == 0) findNearest(setOf(StructureType.TAVERN, StructureType.PLAZA), r.worldX, r.worldY) else null
+                        if (socialSpot != null && r.age >= 16) {
+                            r.copy(
+                                targetX = socialSpot.x.toFloat() + (rng.nextFloat() - 0.5f) * 1.8f,
+                                targetY = socialSpot.y.toFloat() + (rng.nextFloat() - 0.5f) * 1.8f,
+                                activityCode = "social", carriedGood = "",
+                                statusPt = "Conversando à noite", statusEn = "Evening socializing"
+                            )
+                        } else {
+                            r.copy(
+                                targetX = homeX + (rng.nextFloat() - 0.5f) * 0.9f,
+                                targetY = homeY + (rng.nextFloat() - 0.5f) * 0.9f,
+                                activityCode = "sleep", carriedGood = "",
+                                statusPt = "Recolhido para descansar", statusEn = "Resting at home"
+                            )
+                        }
+                    }
+                }
             }
         }
     }
+
+    private data class Quad5<A, B, C, D, E>(val a: A, val b: B, val c: C, val d: D, val e: E)
 }

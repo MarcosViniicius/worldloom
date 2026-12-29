@@ -98,7 +98,89 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             boats = spawnInitialBoats(initialWorld)
         )
 
+        startVisualAnimationLoop()
         startSimulationLoop()
+    }
+
+    private fun startVisualAnimationLoop() {
+        viewModelScope.launch {
+            var animFrame = 0
+            while (isActive) {
+                delay(40L)
+                animFrame++
+                val state = _uiState.value
+                if (state.screen != AppScreen.GAME_WORLD) continue
+                val now = System.currentTimeMillis()
+                val activeVfx = state.vfxEvents.filter { now - it.createdAtMs < it.durationMs }
+
+                if (state.world.paused) {
+                    if (activeVfx.size != state.vfxEvents.size) {
+                        _uiState.update { it.copy(vfxEvents = activeVfx) }
+                    }
+                    continue
+                }
+
+                val speed = state.world.speedMultiplier.coerceIn(1, 4)
+                val baseStep = 0.032f * speed
+
+                var anyMoved = false
+                val roadSet = state.world.structures
+                    .asSequence()
+                    .filter { it.type == StructureType.ROAD || it.type == StructureType.BRIDGE || it.type == StructureType.MONUMENT_BRIDGE }
+                    .map { it.y * WORLD_SIZE + it.x }
+                    .toHashSet()
+
+                val walkedResidents = state.world.residents.map { r ->
+                    if (!r.isAlive) r else {
+                        val dx = r.targetX - r.worldX
+                        val dy = r.targetY - r.worldY
+                        val distSq = dx * dx + dy * dy
+                        if (distSq <= 0.0025f) {
+                            // Subtle organic local stroll around workplace/plaza while awake so citizens feel truly alive!
+                            if (r.activityCode != "sleep" && (animFrame + r.id * 17) % 85 == 0) {
+                                anyMoved = true
+                                val angle = ((animFrame * 0.31f + r.id * 1.9f) % 6.283f)
+                                val nx = (r.targetX + kotlin.math.cos(angle) * 0.9f).coerceIn(2f, WORLD_SIZE - 3f)
+                                val ny = (r.targetY + kotlin.math.sin(angle) * 0.9f).coerceIn(2f, WORLD_SIZE - 3f)
+                                if (state.world.elevation[ny.toInt() * WORLD_SIZE + nx.toInt()] >= 2) {
+                                    r.copy(targetX = nx, targetY = ny)
+                                } else r
+                            } else r
+                        } else {
+                            anyMoved = true
+                            val dist = kotlin.math.sqrt(distSq)
+                            val gx = r.worldX.toInt().coerceIn(0, WORLD_SIZE - 1)
+                            val gy = r.worldY.toInt().coerceIn(0, WORLD_SIZE - 1)
+                            val onRoad = roadSet.contains(gy * WORLD_SIZE + gx)
+                            val step = baseStep * (if (onRoad) 1.50f else 1.0f)
+                            if (dist <= step) {
+                                r.copy(worldX = r.targetX, worldY = r.targetY)
+                            } else {
+                                r.copy(
+                                    worldX = r.worldX + (dx / dist) * step,
+                                    worldY = r.worldY + (dy / dist) * step
+                                )
+                            }
+                        }
+                    }
+                }
+
+                val nextBoats = stepBoats(state.world, state.boats, 0.20f * speed)
+                val followTarget = state.followingResidentId?.let { id ->
+                    walkedResidents.find { it.id == id && it.isAlive }
+                }
+
+                _uiState.update { st ->
+                    st.copy(
+                        world = if (anyMoved) st.world.copy(residents = walkedResidents) else st.world,
+                        boats = nextBoats,
+                        vfxEvents = activeVfx,
+                        cameraCenterX = followTarget?.worldX ?: st.cameraCenterX,
+                        cameraCenterY = followTarget?.worldY ?: st.cameraCenterY
+                    )
+                }
+            }
+        }
     }
 
     private fun startSimulationLoop() {
@@ -106,26 +188,22 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             var tickCounter = 0
             while (isActive) {
                 val state = _uiState.value
-                val baseDelay = when (state.world.speedMultiplier) {
-                    4 -> 130L
-                    2 -> 260L
-                    else -> 500L
+                // Calm, living-society cadence (~21s per full Day at 1x, ~10.4s at 2x, ~4.4s at 4x)
+                val phaseDelay = when (state.world.speedMultiplier) {
+                    4 -> 1100L
+                    2 -> 2600L
+                    else -> 5200L
                 }
-                delay(baseDelay)
+                delay(phaseDelay)
 
-                // Prune expired VFX & animate boats gently even when paused in Hub
+                val latest = _uiState.value
                 val now = System.currentTimeMillis()
-                if (state.screen == AppScreen.GAME_WORLD && !state.world.paused) {
-                    val result = WorldSimulation.advanceTurn(state.world, now)
+                if (latest.screen == AppScreen.GAME_WORLD && !latest.world.paused) {
+                    val result = WorldSimulation.advanceTurn(latest.world, now)
                     applySimulationResult(result, now)
                     tickCounter++
-                    if (tickCounter % 16 == 0) {
+                    if (tickCounter % 8 == 0) {
                         storage.saveWorld(_uiState.value.world)
-                    }
-                } else {
-                    _uiState.update { st ->
-                        val activeVfx = st.vfxEvents.filter { now - it.createdAtMs < it.durationMs }
-                        st.copy(vfxEvents = activeVfx, boats = stepBoats(st.world, st.boats))
                     }
                 }
             }
@@ -154,7 +232,6 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 world = result.snapshot,
                 unlockedCodex = mergedCodex,
                 vfxEvents = nextVfx,
-                boats = stepBoats(result.snapshot, st.boats),
                 toast = newToast ?: st.toast,
                 cameraCenterX = followTarget?.worldX ?: st.cameraCenterX,
                 cameraCenterY = followTarget?.worldY ?: st.cameraCenterY
@@ -311,7 +388,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             worldId = branchId,
             parentWorldId = current.parentWorldId ?: current.worldId,
             worldName = branchName,
-            paused = true,
+            paused = current.paused,
             chronicle = (listOf(
                 ChronicleEntry(
                     current.nextEntityId, current.day, current.season, current.era, "world",
@@ -334,10 +411,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 world = branched,
                 savedWorlds = storage.listSavedWorlds(),
                 branches = storage.loadBranches(),
-                unlockedCodex = nextCodex
+                unlockedCodex = nextCodex,
+                vfxEvents = it.vfxEvents + VfxEvent(current.nextEntityId, "festival", current.plazaX.toFloat(), current.plazaY.toFloat(), 5f, now)
             )
         }
-        showBriefToast("Outro Futuro: $branchName", "Branched: $branchName")
+        showBriefToast("Outro Futuro criado: $branchName", "Timeline branched: $branchName")
     }
 
     fun recordCurrentWorldForComparator() {
@@ -394,14 +472,24 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectPower(tool: PowerTool?) {
         soundScape.playCue("click")
+        val w = _uiState.value.world
+        if (tool != null && w.mode == GameMode.JOURNEY && tool.isDivineSandboxOnly) {
+            showBriefToast(
+                "Poder divino exige Modo Livre (clique em Cópia Livre)",
+                "Divine power needs Free Sandbox (tap Free Copy)"
+            )
+            return
+        }
         _uiState.update {
             it.copy(
                 selectedPower = tool,
                 selectedBuildType = null,
                 paintModeActive = tool != null,
-                // Auto-minimize drawer when picking a tool so 90% of the 3D world is immediately paintable!
                 activeDockTab = if (tool != null) DockTab.MAP else it.activeDockTab
             )
+        }
+        if (tool != null) {
+            showBriefToast("Toque no mapa: ${tool.namePt}", "Tap map: ${tool.nameEn}")
         }
     }
 
@@ -417,6 +505,30 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectBuildType(type: StructureType?) {
         soundScape.playCue("click")
+        val w = _uiState.value.world
+        if (type != null && w.mode != GameMode.FREE_SANDBOX) {
+            if (type.era > w.era) {
+                showBriefToast(
+                    "${type.namePt}: requer Era ${type.era} (atual Era ${w.era})",
+                    "${type.nameEn}: needs Era ${type.era} (now Era ${w.era})"
+                )
+                return
+            }
+            val missing = buildList {
+                if (w.wood < type.wood) add("${type.wood - w.wood}M")
+                if (w.stone < type.stone) add("${type.stone - w.stone}P")
+                if (w.metal < type.metal) add("${type.metal - w.metal}Fe")
+                if (w.tools < type.tools) add("${type.tools - w.tools}F")
+                if (w.treasury < type.coins) add("$${type.coins - w.treasury}")
+            }
+            if (missing.isNotEmpty()) {
+                showBriefToast(
+                    "${type.namePt} — falta ${missing.joinToString(" ")}",
+                    "${type.nameEn} — need ${missing.joinToString(" ")}"
+                )
+                return
+            }
+        }
         _uiState.update {
             it.copy(
                 selectedBuildType = type,
@@ -424,6 +536,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 paintModeActive = type != null,
                 activeDockTab = if (type != null) DockTab.MAP else it.activeDockTab
             )
+        }
+        if (type != null) {
+            showBriefToast("Toque no mapa para construir: ${type.namePt}", "Tap map to build: ${type.nameEn}")
         }
     }
 
@@ -449,12 +564,14 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun focusCell(x: Int, y: Int, zoom: Float = 2.1f) {
         soundScape.playCue("click")
+        val now = System.currentTimeMillis()
         _uiState.update {
             it.copy(
                 cameraCenterX = x.toFloat().coerceIn(0f, WORLD_SIZE.toFloat()),
                 cameraCenterY = y.toFloat().coerceIn(0f, WORLD_SIZE.toFloat()),
                 cameraZoom = zoom,
-                activeDockTab = DockTab.MAP
+                activeDockTab = DockTab.MAP,
+                vfxEvents = (it.vfxEvents + VfxEvent(it.world.nextEntityId + 500, "inspire", x.toFloat(), y.toFloat(), 3.2f, now, 1600L)).takeLast(14)
             )
         }
     }
@@ -464,7 +581,6 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val now = System.currentTimeMillis()
         if (st.selectedPower != null && st.paintModeActive) {
             val power = st.selectedPower
-            // In Journey mode, block divine sandbox-only powers with friendly hint
             if (st.world.mode == GameMode.JOURNEY && power.isDivineSandboxOnly) {
                 showBriefToast(
                     "Jornada: use Modo Livre para poderes divinos",
@@ -477,9 +593,15 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        if (st.selectedBuildType != null && st.paintModeActive && !isDrag) {
-            val res = WorldSimulation.placeStructure(st.world, st.selectedBuildType, gx, gy, now)
-            applySimulationResult(res, now)
+        if (st.selectedBuildType != null && st.paintModeActive) {
+            val dragPaintable = st.selectedBuildType == StructureType.ROAD ||
+                st.selectedBuildType == StructureType.LEVEE ||
+                st.selectedBuildType == StructureType.BRIDGE ||
+                st.selectedBuildType == StructureType.GARDEN
+            if (!isDrag || dragPaintable) {
+                val res = WorldSimulation.placeStructure(st.world, st.selectedBuildType, gx, gy, now)
+                applySimulationResult(res, now)
+            }
             return
         }
 
@@ -492,10 +614,18 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 soundScape.playCue("click")
                 _uiState.update { it.copy(selectedResidentId = nearest.id, activeDockTab = DockTab.MAP) }
             } else {
-                // Tapping a neighbor kingdom opens Diplomacy or shows its live status!
+                val tappedStruct = st.world.structures.firstOrNull { kotlin.math.abs(it.x - gx) <= 1 && kotlin.math.abs(it.y - gy) <= 1 }
                 val tappedKingdom = st.world.neighbors.minByOrNull { n -> (n.x - gx) * (n.x - gx) + (n.y - gy) * (n.y - gy) }
                 val kDistSq = tappedKingdom?.let { (it.x - gx) * (it.x - gx) + (it.y - gy) * (it.y - gy) } ?: 999
-                if (tappedKingdom != null && kDistSq <= 25) {
+                if (tappedStruct != null) {
+                    soundScape.playCue("click")
+                    val prog = if (tappedStruct.isComplete) "Nv.${tappedStruct.level}" else "${tappedStruct.buildProgress}/${tappedStruct.maxProgress}d"
+                    _uiState.update { it.copy(selectedResidentId = null) }
+                    showBriefToast(
+                        "${tappedStruct.type.namePt} ($prog) · ${tappedStruct.builderName}",
+                        "${tappedStruct.type.nameEn} ($prog) · ${tappedStruct.builderName}"
+                    )
+                } else if (tappedKingdom != null && kDistSq <= 25) {
                     soundScape.playCue("click")
                     val statusPt = if (tappedKingdom.hasDispute) "Em disputa" else if (tappedKingdom.isAllied) "Aliado" else "Relação ${tappedKingdom.relation}"
                     val statusEn = if (tappedKingdom.hasDispute) "At war" else if (tappedKingdom.isAllied) "Allied" else "Relation ${tappedKingdom.relation}"
@@ -517,6 +647,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 selectedResidentId = residentId,
+                activeDockTab = if (residentId != null) DockTab.MAP else it.activeDockTab,
                 cameraCenterX = target?.worldX ?: it.cameraCenterX,
                 cameraCenterY = target?.worldY ?: it.cameraCenterY
             )
@@ -543,36 +674,47 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     // Taxes, Budget, Laws, Regime, Festivals, Diplomacy
     fun updateCraftTax(rate: Int) {
-        val snapped = (rate / 5) * 5
+        val snapped = (((rate + 2) / 5) * 5).coerceIn(0, 40)
         if (snapped != _uiState.value.world.craftTaxRate) soundScape.hapticSliderStep()
-        _uiState.update { it.copy(world = it.world.copy(craftTaxRate = snapped.coerceIn(0, 40), taxAdjustedOnce = true)) }
+        _uiState.update { it.copy(world = it.world.copy(craftTaxRate = snapped, taxAdjustedOnce = true)) }
     }
 
     fun updateMarketTariff(rate: Int) {
-        val snapped = (rate / 5) * 5
+        val snapped = (((rate + 2) / 5) * 5).coerceIn(0, 30)
         if (snapped != _uiState.value.world.marketTariffRate) soundScape.hapticSliderStep()
-        _uiState.update { it.copy(world = it.world.copy(marketTariffRate = snapped.coerceIn(0, 30), taxAdjustedOnce = true)) }
+        _uiState.update { it.copy(world = it.world.copy(marketTariffRate = snapped, taxAdjustedOnce = true)) }
     }
 
     fun updatePropertyTax(coins: Int) {
         soundScape.hapticSliderStep()
         val next = coins.coerceIn(0, 5)
         _uiState.update { it.copy(world = it.world.copy(propertyTax = next, taxAdjustedOnce = true)) }
+        showBriefToast("Tributo de Sobrados: $$next", "Estate tax: $$next")
     }
 
     fun setExemptVocation(vocation: Vocation?) {
         soundScape.playCue("click")
         _uiState.update { it.copy(world = it.world.copy(exemptVocation = vocation)) }
+        showBriefToast(
+            if (vocation == null) "Nenhuma isenção fiscal" else "Ofício isento: ${vocation.namePt}",
+            if (vocation == null) "No craft tax exemption" else "Tax exempt: ${vocation.nameEn}"
+        )
     }
 
     fun updateBudget(budget: BudgetAllocation) {
         soundScape.hapticSliderStep()
         _uiState.update { it.copy(world = it.world.copy(budget = budget)) }
+        showBriefToast("Prioridade de orçamento atualizada!", "Budget priority updated!")
     }
 
     fun setRegime(regime: GovernmentRegime) {
-        soundScape.playCue("click")
-        _uiState.update { it.copy(world = it.world.copy(regime = regime)) }
+        soundScape.playCue("coin")
+        _uiState.update { st ->
+            val w = st.world
+            val entry = ChronicleEntry(w.nextEntityId, w.day, w.season, w.era, "fiscal", "Regime alterado para ${regime.namePt}.", "Regime changed to ${regime.nameEn}.", w.plazaX, w.plazaY)
+            st.copy(world = w.copy(regime = regime, chronicle = (listOf(entry) + w.chronicle).take(40), nextEntityId = w.nextEntityId + 1))
+        }
+        showBriefToast("Governo: ${regime.namePt}", "Regime: ${regime.nameEn}")
     }
 
     fun setMunicipalLaw(law: MunicipalLaw, optionIndex: Int) {
@@ -580,6 +722,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { st ->
             st.copy(world = st.world.copy(laws = st.world.laws + (law.name to optionIndex)))
         }
+        showBriefToast("${law.titlePt}: ${law.optionsPt[optionIndex]}", "${law.titleEn}: ${law.optionsEn[optionIndex]}")
     }
 
     fun updateConstitution(constitution: WorldConstitution) {
@@ -590,6 +733,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             } else st.world.neighbors
             st.copy(world = st.world.copy(constitution = constitution, neighbors = updatedNeighbors))
         }
+        showBriefToast("Constituição do mundo atualizada!", "World constitution updated!")
     }
 
     fun holdFestival(kind: String) {
@@ -723,10 +867,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         return boats
     }
 
-    private fun stepBoats(w: WorldSnapshot, boats: List<BoatEntity>): List<BoatEntity> {
+    private fun stepBoats(w: WorldSnapshot, boats: List<BoatEntity>, stepScale: Float = 1f): List<BoatEntity> {
         return boats.map { b ->
-            val nx = b.x + b.dx
-            val ny = b.y + b.dy
+            val nx = b.x + b.dx * stepScale
+            val ny = b.y + b.dy * stepScale
             val gx = nx.toInt()
             val gy = ny.toInt()
             if (w.inBounds(gx, gy) && w.elevation[w.idx(gx, gy)] <= 1) {

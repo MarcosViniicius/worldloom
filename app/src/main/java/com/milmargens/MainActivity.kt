@@ -189,6 +189,7 @@ private fun GameWorldScreen(state: MilMargensUiState, viewModel: GameViewModel) 
             cameraZoom = state.cameraZoom,
             selectedResidentId = state.selectedResidentId,
             activeBrushRadius = activeBrushRadius,
+            selectedBuildType = state.selectedBuildType,
             isPaintMode = state.paintModeActive,
             onCameraChange = viewModel::setCamera,
             onTileInteract = viewModel::onTileTappedOrPainted
@@ -371,7 +372,7 @@ private fun GameWorldScreen(state: MilMargensUiState, viewModel: GameViewModel) 
                 )
                 if (state.activeDockTab != DockTab.MAP) {
                     Box(modifier = Modifier.padding(horizontal = 8.dp)) {
-                        sheetContent(Modifier.heightIn(max = portraitSheetMaxH))
+                        sheetContent(Modifier.height(portraitSheetMaxH))
                     }
                 }
                 BottomPillDock(

@@ -78,12 +78,18 @@ fun ResidentInspectorCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(resident.name, style = MaterialTheme.typography.titleSmall, color = c.tinta)
-                        Text("· ${resident.age}${tr(lang, "a", "y")} · ${tr(lang, resident.vocation.namePt, resident.vocation.nameEn)}", style = MaterialTheme.typography.labelSmall, color = c.tintaMuted)
+                        Text("· ${resident.age}${tr(lang, "a", "y")} · ${tr(lang, resident.masteryRankPt(), resident.masteryRankEn())}", style = MaterialTheme.typography.labelSmall, color = c.ouro, fontWeight = FontWeight.SemiBold)
                     }
                     Text(
-                        text = "${tr(lang, resident.statusPt, resident.statusEn)} · ${tr(lang, "Com", "Food")} ${resident.food}% · ${tr(lang, "Saú", "Hlth")} ${resident.health}% · ${tr(lang, "Hum", "Mood")} ${resident.mood}%",
+                        text = "${tr(lang, resident.statusPt, resident.statusEn)} · Int ${resident.intelligence} · ${tr(lang, "Inv", "Inv")} ${resident.inventionsCount}",
                         style = MaterialTheme.typography.labelSmall,
                         color = c.tintaSecundaria,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = "${tr(lang, resident.vocation.namePt, resident.vocation.nameEn)} · ${tr(lang, "Com", "Food")} ${resident.food}% · ${tr(lang, "Saú", "Hlth")} ${resident.health}% · ${tr(lang, "Hum", "Mood")} ${resident.mood}%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = c.tintaMuted,
                         maxLines = 1
                     )
                 }
@@ -169,7 +175,14 @@ fun ChronicleSheet(
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(tr(lang, "Crônica, Dinastia & Futuros", "Chronicle, Dynasty & Futures"), style = MaterialTheme.typography.titleMedium, color = c.tinta)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(tr(lang, "Crônica, Saber & Futuros", "Chronicle, Lore & Futures"), style = MaterialTheme.typography.titleMedium, color = c.tinta)
+                    Text(
+                        text = "${tr(lang, "Saber", "Lore")}: ${world.knowledgePoints} · ${tr(lang, "Invenções", "Inventions")}: ${world.residents.sumOf { it.inventionsCount }}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = c.ouro
+                    )
+                }
                 IconButton(onClick = onClose) {
                     Icon(Icons.Rounded.Close, contentDescription = tr(lang, "Fechar", "Close"), tint = c.tintaSecundaria)
                 }
@@ -244,7 +257,8 @@ fun ChronicleSheet(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text("${r.name} (${r.age}${tr(lang, "a", "y")})", style = MaterialTheme.typography.titleSmall, color = c.tinta)
-                                    Text("${tr(lang, r.masteryRankPt(), r.masteryRankEn())} ${tr(lang, r.vocation.namePt, r.vocation.nameEn)} · ${hh?.name ?: ""}", style = MaterialTheme.typography.bodySmall, color = c.tintaMuted)
+                                    Text("${tr(lang, r.masteryRankPt(), r.masteryRankEn())} ${tr(lang, r.vocation.namePt, r.vocation.nameEn)} · Int ${r.intelligence} · ${hh?.name ?: ""}", style = MaterialTheme.typography.bodySmall, color = c.tintaMuted)
+                                    Text(tr(lang, r.statusPt, r.statusEn), style = MaterialTheme.typography.labelSmall, color = c.acao, maxLines = 1)
                                 }
                                 Text("${r.mood}%", style = MaterialTheme.typography.labelLarge, color = c.acao)
                             }

@@ -403,6 +403,7 @@ private fun TaxSliderCard(
     tag: String
 ) {
     val c = MilTheme.colors
+    var dragVal by remember(value) { mutableFloatStateOf(value) }
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = c.superficieElevada,
@@ -419,8 +420,11 @@ private fun TaxSliderCard(
                     Icon(Icons.Rounded.Remove, contentDescription = "-5%", tint = c.acao)
                 }
                 Slider(
-                    value = value,
-                    onValueChange = onChange,
+                    value = dragVal,
+                    onValueChange = {
+                        dragVal = it
+                        onChange(it)
+                    },
                     valueRange = range,
                     steps = steps,
                     colors = SliderDefaults.colors(thumbColor = c.ouro, activeTrackColor = c.acao),
