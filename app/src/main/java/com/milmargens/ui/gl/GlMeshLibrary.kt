@@ -105,7 +105,8 @@ internal class GlMeshLibrary {
     private fun populateMesh(kind: MeshKind, b: MeshBuilder) {
         when (kind) {
             MeshKind.PLAZA -> {
-                // Grand stepped civic stone plaza + central obelisk + glowing lantern crown + banner
+                // Grand stepped civic stone plaza + terraced stone skirt + central obelisk + glowing lantern crown
+                b.addBox(0f, -0.08f, 0f, 1.62f, 0.56f, 1.62f, 0.62f, 0.60f, 0.54f)
                 b.addBox(0f, 0.14f, 0f, 1.55f, 0.28f, 1.55f, 0.80f, 0.77f, 0.68f)
                 b.addBox(0f, 0.34f, 0f, 1.15f, 0.16f, 1.15f, 0.88f, 0.84f, 0.74f)
                 b.addCylinder(0f, 0.42f, 0f, 0.24f, 0.14f, 1.35f, 8, 0.92f, 0.89f, 0.80f)
@@ -121,8 +122,8 @@ internal class GlMeshLibrary {
             }
 
             MeshKind.HOUSE_L1 -> {
-                // Cozy Timber Cottage with stone plinth, steep terracotta gable roof & chimney
-                b.addBox(0f, 0.08f, 0f, 0.98f, 0.16f, 0.94f, 0.58f, 0.56f, 0.52f)
+                // Cozy Timber Cottage with deep stone plinth, steep terracotta gable roof & chimney
+                b.addBox(0f, -0.06f, 0f, 1.02f, 0.44f, 0.98f, 0.56f, 0.54f, 0.50f)
                 b.addBox(0f, 0.48f, 0f, 0.86f, 0.64f, 0.80f, 0.78f, 0.64f, 0.46f)
                 b.addGableRoof(0f, 0.80f, 0f, 1.04f, 0.58f, 0.96f, 0.76f, 0.34f, 0.22f)
                 b.addBox(0.24f, 1.08f, -0.18f, 0.16f, 0.52f, 0.16f, 0.56f, 0.50f, 0.46f)
@@ -132,8 +133,8 @@ internal class GlMeshLibrary {
             }
 
             MeshKind.HOUSE_L2 -> {
-                // Casa Caiada: bright whitewashed walls, dark oak beams, terracotta roof & garden boxes
-                b.addBox(0f, 0.10f, 0f, 1.12f, 0.20f, 1.06f, 0.64f, 0.61f, 0.56f)
+                // Casa Caiada: bright whitewashed walls, deep stone terrace, dark oak beams, terracotta roof
+                b.addBox(0f, -0.06f, 0f, 1.16f, 0.52f, 1.10f, 0.60f, 0.57f, 0.52f)
                 b.addBox(0f, 0.58f, 0f, 0.98f, 0.78f, 0.92f, 0.96f, 0.93f, 0.86f)
                 // Dark timber corner beams
                 for (sx in listOf(-0.48f, 0.48f)) for (sz in listOf(-0.45f, 0.45f)) {
@@ -148,8 +149,8 @@ internal class GlMeshLibrary {
             }
 
             MeshKind.HOUSE_L3 -> {
-                // Sobrado Ribeirinho: grand 2-story whitewashed estate with upper balcony, tinted gable & lanterns!
-                b.addBox(0f, 0.12f, 0f, 1.26f, 0.24f, 1.18f, 0.62f, 0.60f, 0.55f)
+                // Sobrado Ribeirinho: grand 2-story whitewashed estate with terraced stone foundation
+                b.addBox(0f, -0.06f, 0f, 1.30f, 0.60f, 1.22f, 0.58f, 0.56f, 0.52f)
                 b.addBox(0f, 0.60f, 0f, 1.08f, 0.72f, 1.02f, 0.94f, 0.89f, 0.78f)
                 b.addBox(0f, 1.26f, 0f, 1.18f, 0.66f, 1.08f, 0.98f, 0.96f, 0.90f)
                 // Timber upper balcony overhang
@@ -240,8 +241,8 @@ internal class GlMeshLibrary {
             }
 
             MeshKind.SCHOOL_LIBRARY -> {
-                // Classical ivory hall + teal/gold dome + grand portico
-                b.addBox(0f, 0.12f, 0f, 1.44f, 0.24f, 1.24f, 0.76f, 0.74f, 0.68f)
+                // Classical ivory hall + stone terrace + teal/gold dome
+                b.addBox(0f, -0.06f, 0f, 1.48f, 0.60f, 1.28f, 0.66f, 0.64f, 0.58f)
                 b.addBox(0f, 0.66f, 0f, 1.24f, 0.86f, 1.04f, 0.96f, 0.94f, 0.88f)
                 b.addCylinder(0f, 1.09f, 0f, 0.50f, 0.48f, 0.24f, 12, 0.90f, 0.86f, 0.76f)
                 b.addDome(0f, 1.32f, 0f, 0.50f, 0.54f, 12, 0.12f, 0.58f, 0.56f, matFlag = 0.5f)
@@ -249,29 +250,25 @@ internal class GlMeshLibrary {
             }
 
             MeshKind.CLINIC -> {
-                b.addBox(0f, 0.10f, 0f, 1.26f, 0.20f, 1.12f, 0.72f, 0.72f, 0.70f)
+                b.addBox(0f, -0.06f, 0f, 1.30f, 0.52f, 1.16f, 0.64f, 0.64f, 0.62f)
                 b.addBox(0f, 0.58f, 0f, 1.10f, 0.76f, 0.96f, 0.98f, 0.98f, 0.96f)
                 b.addPyramid(0f, 0.96f, 0f, 1.28f, 0.58f, 0.14f, 0.66f, 0.48f)
-                // Emerald healer cross emblem on roof & lit lantern
                 b.addBox(0f, 1.56f, 0f, 0.28f, 0.08f, 0.10f, 0.16f, 0.84f, 0.58f, matFlag = 1.0f)
                 b.addBox(0f, 1.56f, 0f, 0.10f, 0.08f, 0.28f, 0.16f, 0.84f, 0.58f, matFlag = 1.0f)
             }
 
             MeshKind.TAVERN -> {
-                b.addBox(0f, 0.10f, 0f, 1.32f, 0.20f, 1.12f, 0.56f, 0.52f, 0.46f)
+                b.addBox(0f, -0.06f, 0f, 1.36f, 0.52f, 1.16f, 0.52f, 0.48f, 0.44f)
                 b.addBox(0f, 0.60f, 0f, 1.14f, 0.82f, 0.96f, 0.88f, 0.74f, 0.54f)
                 b.addGableRoof(0f, 1.01f, 0f, 1.34f, 0.64f, 1.14f, 0.68f, 0.26f, 0.20f)
-                // Glowing hanging tavern lantern + wide warm windows
                 b.addBox(0.68f, 0.82f, 0.26f, 0.18f, 0.22f, 0.18f, 1.0f, 0.76f, 0.24f, matFlag = 1.0f)
                 b.addBox(0f, 0.56f, 0.49f, 0.56f, 0.24f, 0.04f, 1.0f, 0.78f, 0.30f, matFlag = 1.0f)
             }
 
             MeshKind.TOWER_GUARD -> {
-                // Crenellated stone watchtower + fluttering faction banner
-                b.addBox(0f, 0.14f, 0f, 0.96f, 0.28f, 0.96f, 0.56f, 0.57f, 0.60f)
+                b.addBox(0f, -0.06f, 0f, 1.02f, 0.68f, 1.02f, 0.52f, 0.53f, 0.56f)
                 b.addBox(0f, 0.96f, 0f, 0.74f, 1.38f, 0.74f, 0.70f, 0.71f, 0.74f)
                 b.addBox(0f, 1.70f, 0f, 0.92f, 0.22f, 0.92f, 0.62f, 0.64f, 0.68f)
-                // Battlement merlons
                 for (sx in listOf(-0.36f, 0.36f)) for (sz in listOf(-0.36f, 0.36f)) {
                     b.addBox(sx, 1.88f, sz, 0.20f, 0.18f, 0.20f, 0.74f, 0.75f, 0.78f)
                 }

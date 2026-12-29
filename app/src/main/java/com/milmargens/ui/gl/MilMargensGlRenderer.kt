@@ -61,7 +61,7 @@ internal class MilMargensGlRenderer(
     private var uTerViewProj = -1; private var uTerCamTarget = -1; private var uTerPlanetR = -1
     private var uTerSunDir = -1; private var uTerSunColor = -1; private var uTerSkyColor = -1
     private var uTerGroundColor = -1; private var uTerDusk = -1; private var uTerTime = -1
-    private var uTerLensMode = -1; private var uTerLightning = -1
+    private var uTerLensMode = -1; private var uTerLightning = -1; private var uTerPlayerBorder = -1
     private var uTerLanternCount = -1; private var uTerLanterns = -1
 
     private var uWatViewProj = -1; private var uWatCamTarget = -1; private var uWatPlanetR = -1
@@ -148,6 +148,7 @@ internal class MilMargensGlRenderer(
         uTerTime = GLES30.glGetUniformLocation(terrainProgram, "uTime")
         uTerLensMode = GLES30.glGetUniformLocation(terrainProgram, "uLensMode")
         uTerLightning = GLES30.glGetUniformLocation(terrainProgram, "uLightning")
+        uTerPlayerBorder = GLES30.glGetUniformLocation(terrainProgram, "uPlayerBorder")
         uTerLanternCount = GLES30.glGetUniformLocation(terrainProgram, "uLanternCount")
         uTerLanterns = GLES30.glGetUniformLocation(terrainProgram, "uLanterns")
 
@@ -262,7 +263,9 @@ internal class MilMargensGlRenderer(
         // 2. 3D Sculpted Curved Terrain (1 single draw call!)
         drawTerrainPass(
             sunX, sunY, sunZ, sunR, sunG, sunB, skyR, skyG, skyB, gndR, gndG, gndB,
-            dusk, elapsedSec, st.lens.ordinal.toFloat(), lightningFlash, lanternCount
+            dusk, elapsedSec, st.lens.ordinal.toFloat(), lightningFlash,
+            world.plazaX.toFloat(), world.plazaY.toFloat(), world.playerTerritoryRadius.toFloat(),
+            lanternCount
         )
 
         // 3. Animated 3D Water Surface
@@ -299,7 +302,9 @@ internal class MilMargensGlRenderer(
         sunR: Float, sunG: Float, sunB: Float,
         skyR: Float, skyG: Float, skyB: Float,
         gndR: Float, gndG: Float, gndB: Float,
-        dusk: Float, time: Float, lensOrd: Float, lightning: Float, lanternCount: Int
+        dusk: Float, time: Float, lensOrd: Float, lightning: Float,
+        plazaX: Float, plazaZ: Float, territoryRadius: Float,
+        lanternCount: Int
     ) {
         GLES30.glUseProgram(terrainProgram)
         GLES30.glUniformMatrix4fv(uTerViewProj, 1, false, glCamera.vpMatrix, 0)
@@ -313,6 +318,7 @@ internal class MilMargensGlRenderer(
         GLES30.glUniform1f(uTerTime, time)
         GLES30.glUniform1f(uTerLensMode, lensOrd)
         GLES30.glUniform1f(uTerLightning, lightning)
+        GLES30.glUniform3f(uTerPlayerBorder, plazaX, plazaZ, territoryRadius)
         GLES30.glUniform1i(uTerLanternCount, lanternCount)
         if (lanternCount > 0) {
             GLES30.glUniform4fv(uTerLanterns, lanternCount, lanternArray, 0)
@@ -366,12 +372,12 @@ internal class MilMargensGlRenderer(
 
         val glowBase = (dusk * 1.15f + (if (world.festivalDaysLeft > 0) 0.55f else 0.12f)).coerceIn(0.10f, 1.25f)
 
-        // 1. Structures
+        // 1. Structures (100% flush with rendered smoothed terrain heightmap!)
         for (s in world.structures) {
             if (!world.inBounds(s.x, s.y)) continue
             val dx = s.x - cx; val dz = s.y - cz
             if (dx * dx + dz * dz > cullR2 * 1.5f) continue
-            val h = if (s.type.onWater) WATER_LEVEL_Y else sampleTerrainHeight(world, s.x.toFloat(), s.y.toFloat())
+            val h = if (s.type.onWater) WATER_LEVEL_Y else terrainManager.sampleSmoothedHeight(s.x.toFloat(), s.y.toFloat())
             val kind = meshLib.meshForStructure(s.type, s.level, s.isComplete)
             val accentHex = if (s.ownerCityId == 0) 0xFF14B8A6L else (neighborColors[s.ownerCityId] ?: 0xFFD97706L)
             val scale = when {
@@ -387,15 +393,14 @@ internal class MilMargensGlRenderer(
 
         // 2. Pre-cached Swaying 3D Trees (LOD adapted to quality & zoom, capped for silky FPS!)
         val treeStep = when {
-            st.quality == GraphicsQuality.ECONOMY -> 4
-            st.quality == GraphicsQuality.BALANCED -> 2
-            st.cameraZoom < 0.72f -> 2
+            st.quality == GraphicsQuality.ECONOMY -> 3
+            st.quality == GraphicsQuality.BALANCED -> 1
             else -> 1
         }
         val maxTrees = when (st.quality) {
             GraphicsQuality.HIGH -> 320
-            GraphicsQuality.BALANCED -> 200
-            GraphicsQuality.ECONOMY -> 110
+            GraphicsQuality.BALANCED -> 230
+            GraphicsQuality.ECONOMY -> 120
         }
         var leafR = 0.28f; var leafG = 0.64f; var leafB = 0.28f
         when (world.season) {
@@ -430,7 +435,7 @@ internal class MilMargensGlRenderer(
                 if (!res.isAlive) continue
                 val dx = res.worldX - cx; val dz = res.worldY - cz
                 if (dx * dx + dz * dz > cullR2) continue
-                val h = sampleTerrainHeight(world, res.worldX, res.worldY)
+                val h = terrainManager.sampleSmoothedHeight(res.worldX, res.worldY)
                 val moveDx = res.targetX - res.worldX
                 val moveDz = res.targetY - res.worldY
                 val moving = (moveDx * moveDx + moveDz * moveDz) > 0.01f
@@ -454,13 +459,13 @@ internal class MilMargensGlRenderer(
         }
         for (convoy in world.convoys) {
             val yaw = atan2(convoy.targetX - convoy.x, convoy.targetY - convoy.y)
-            val h = max(WATER_LEVEL_Y, sampleTerrainHeight(world, convoy.x, convoy.y))
+            val h = max(WATER_LEVEL_Y, terrainManager.sampleSmoothedHeight(convoy.x, convoy.y))
             pushInstanceHex(MeshKind.BOAT, convoy.x, h, convoy.y, 1.12f, yaw, convoy.bannerHex, convoy.id * 0.9f, 0.03f, 0.85f, 1f)
         }
 
         // 5. Military & Guard Squads
         for (sq in world.squads) {
-            val h = sampleTerrainHeight(world, sq.x, sq.y)
+            val h = terrainManager.sampleSmoothedHeight(sq.x, sq.y)
             val yaw = atan2(sq.targetX - sq.x, sq.targetY - sq.y)
             val bounce = if (st.reduceMotion) 0f else if (sq.isClashing) -0.14f else -0.07f
             pushInstanceHex(MeshKind.SQUAD, sq.x, h, sq.y, 1.08f, yaw, sq.bannerHex, sq.id * 0.8f, bounce, 0.4f, 1f)
@@ -473,7 +478,7 @@ internal class MilMargensGlRenderer(
                 if (dx * dx + dz * dz > cullR2 * 0.50f) continue
                 val wanderX = f.x + sin(time * 0.7f + f.x) * 0.55f
                 val wanderZ = f.z + cos(time * 0.6f + f.z) * 0.55f
-                val h = max(WATER_LEVEL_Y, sampleTerrainHeight(world, wanderX, wanderZ))
+                val h = max(WATER_LEVEL_Y, terrainManager.sampleSmoothedHeight(wanderX, wanderZ))
                 val r: Float; val g: Float; val b: Float
                 when (f.kind) {
                     1 -> { r = 0.32f; g = 0.82f; b = 0.94f }
@@ -500,7 +505,7 @@ internal class MilMargensGlRenderer(
         if (hover != null && st.activeBrushRadius != null && st.isPaintMode) {
             val hx = hover.first.coerceIn(0, WORLD_SIZE - 1)
             val hz = hover.second.coerceIn(0, WORLD_SIZE - 1)
-            val hh = max(WATER_LEVEL_Y, sampleTerrainHeight(world, hx.toFloat(), hz.toFloat()))
+            val hh = max(WATER_LEVEL_Y, terrainManager.sampleSmoothedHeight(hx.toFloat(), hz.toFloat()))
             val bType = st.selectedBuildType
             if (bType != null) {
                 val valid = canPreviewBuild3D(world, bType, hx, hz)
@@ -582,7 +587,7 @@ internal class MilMargensGlRenderer(
             val progress = ((nowMs - vfx.createdAtMs).toFloat() / vfx.durationMs.toFloat()).coerceIn(0f, 1f)
             if (progress >= 1f) continue
             val inv = 1f - progress
-            val baseH = max(WATER_LEVEL_Y, sampleTerrainHeight(world, vfx.x, vfx.y))
+            val baseH = max(WATER_LEVEL_Y, terrainManager.sampleSmoothedHeight(vfx.x, vfx.y))
             val rad = vfx.radius.coerceAtLeast(1.8f)
 
             when (vfx.kind) {
@@ -663,7 +668,7 @@ internal class MilMargensGlRenderer(
                 if (smokeCount >= 12) break
                 if (!s.isComplete) continue
                 if (s.type == StructureType.MINE_FORGE || (dusk > 0.35f && s.type == StructureType.HOUSE && s.level >= 2)) {
-                    val h = sampleTerrainHeight(world, s.x.toFloat(), s.y.toFloat())
+                    val h = terrainManager.sampleSmoothedHeight(s.x.toFloat(), s.y.toFloat())
                     val p = ((time * 0.55f + s.id * 0.37f) % 1f)
                     pushParticle(s.x + 0.3f + sin(time + s.id) * 0.25f, h + 1.8f + p * 2.4f, s.y - 0.2f, 14f + p * 10f, 0.78f, 0.76f, 0.74f, (1f - p) * 0.40f)
                     smokeCount++
@@ -671,7 +676,7 @@ internal class MilMargensGlRenderer(
             }
             for (sq in world.squads) {
                 if (sq.isClashing) {
-                    val h = sampleTerrainHeight(world, sq.x, sq.y)
+                    val h = terrainManager.sampleSmoothedHeight(sq.x, sq.y)
                     val p = ((time * 3.5f + sq.id) % 1f)
                     pushParticle(sq.x + sin(time * 9f + sq.id) * 0.5f, h + 0.9f + p * 1.1f, sq.y + cos(time * 7f) * 0.5f, 16f * (1f - p), 1.0f, 0.86f, 0.32f, 1f - p)
                 }
@@ -751,34 +756,45 @@ internal class MilMargensGlRenderer(
         if (world.worldId == cachedTreeWorldId && world.terrainRevision == cachedTreeRev) return
         cachedTreeWorldId = world.worldId
         cachedTreeRev = world.terrainRevision
-        val trees = ArrayList<CachedTree>(700)
+        val trees = ArrayList<CachedTree>(950)
         val fauna = ArrayList<CachedFauna>(80)
         for (y in 1 until WORLD_SIZE - 1) {
             for (x in 1 until WORLD_SIZE - 1) {
                 val i = y * WORLD_SIZE + x
                 val e = world.elevation[i]
                 val b = world.biomeIds[i]
-                if (e >= 2 && (b == Biome.DENSE_FOREST.id || b == Biome.ORCHARD.id)) {
-                    val h = ((x * 73856093) xor (y * 19349663)) and 7
-                    if (h < 3) {
-                        val mesh = when {
-                            b == Biome.ORCHARD.id -> MeshKind.TREE_ORCHARD
-                            e >= 3 && (h and 1) == 0 -> MeshKind.TREE_PINE
-                            else -> MeshKind.TREE_OAK
-                        }
-                        val hash = ((x * 73856093) xor (y * 19349663)) and 255
-                        val sc = 0.72f + (hash / 255f) * 0.42f
-                        trees.add(
-                            CachedTree(
-                                x = x,
-                                z = y,
-                                y = sampleTerrainHeight(world, x.toFloat(), y.toFloat()),
-                                kind = mesh,
-                                scale = sc,
-                                yaw = hash * 0.05f,
-                                phase = hash * 0.13f
+                if (e in 2..4) {
+                    val dpX = x - world.plazaX
+                    val dpY = y - world.plazaY
+                    val clearOfCenter = (dpX * dpX + dpY * dpY) > 20
+                    val hash = ((x * 73856093) xor (y * 19349663)) and 255
+                    val spawnMesh: MeshKind? = when {
+                        b == Biome.DENSE_FOREST.id && (hash and 7) < 4 ->
+                            if (e >= 3 && (hash and 1) == 0) MeshKind.TREE_PINE else MeshKind.TREE_OAK
+                        b == Biome.ORCHARD.id && (hash and 7) < 3 ->
+                            MeshKind.TREE_ORCHARD
+                        clearOfCenter && (b == Biome.MEADOW.id || b == Biome.FLOODPLAIN.id) && (hash % 17) == 0 ->
+                            if ((hash and 1) == 0) MeshKind.TREE_OAK else MeshKind.TREE_ORCHARD
+                        clearOfCenter && b == Biome.ROCKY_HIGHLAND.id && e <= 3 && (hash % 13) == 0 ->
+                            MeshKind.TREE_PINE
+                        else -> null
+                    }
+                    if (spawnMesh != null) {
+                        val sc = 0.76f + (hash / 255f) * 0.44f
+                        val h = terrainManager.sampleSmoothedHeight(x.toFloat(), y.toFloat())
+                        if (h > WATER_LEVEL_Y + 0.18f) {
+                            trees.add(
+                                CachedTree(
+                                    x = x,
+                                    z = y,
+                                    y = h,
+                                    kind = spawnMesh,
+                                    scale = sc,
+                                    yaw = hash * 0.05f,
+                                    phase = hash * 0.13f
+                                )
                             )
-                        )
+                        }
                     }
                 }
                 if ((x and 3) == 0 && (y and 3) == 0 && world.faunaKind[i] > 0) {
