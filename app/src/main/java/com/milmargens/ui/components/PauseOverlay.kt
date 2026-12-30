@@ -80,14 +80,16 @@ fun PauseOverlay(
                     style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 2.sp, fontWeight = FontWeight.Bold),
                     color = c.latao
                 )
+                val displayedTitle = world.displayTitle(tr(lang, "Mundo Autônomo", "Autonomous World"))
+                val displayedEra = if (world.isObserving) maxOf(world.era, world.neighbors.maxOfOrNull { it.era } ?: 1) else world.era
                 Text(
-                    text = world.cityName.uppercase(),
+                    text = displayedTitle.uppercase(),
                     style = MaterialTheme.typography.headlineMedium.copy(fontFamily = CinzelDisplayFamily),
                     color = c.tinta,
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "${tr(lang, "Era", "Era")} ${romanEra(world.era)} · ${tr(lang, "Dia", "Day")} ${world.day} · ${world.livingResidents().size} ${tr(lang, "habitantes", "citizens")}",
+                    text = "${tr(lang, "Era", "Era")} ${romanEra(displayedEra)} · ${tr(lang, "Dia", "Day")} ${world.day} · ${world.totalLivingPopulation()} ${tr(lang, "habitantes", "citizens")}",
                     style = MilTheme.mono(sizeSp = 11.5f, bold = false),
                     color = c.tintaMuted
                 )

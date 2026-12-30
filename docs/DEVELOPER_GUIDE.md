@@ -1,6 +1,6 @@
-# Guia Técnico Completo do Desenvolvedor — Mil Margens (`v2.2.0`)
+# Guia Técnico do Desenvolvedor — Mil Margens
 
-Documentação técnica 100% fiel ao código-fonte atual em `app/src/main/java/com/milmargens/` (**30 arquivos Kotlin · ~15.636 linhas · zero código legado**).
+O inventário inicial descreve a base 2.2.0. A seção **Mil Margens 3.0** descreve os módulos e fluxos introduzidos por esta evolução.
 
 ---
 
@@ -128,3 +128,20 @@ Documentação técnica 100% fiel ao código-fonte atual em `app/src/main/java/c
 1. Adicione o campo com **valor default** em `AppPreferences` (`sim/WorldStorage.kt`) para manter compatibilidade com `prefs.json` existentes.
 2. Exponha o controle na aba correspondente de `SettingsDialog` (`ui/components/AtlasDialogs.kt`).
 3. Conecte o consumo em `MainActivity.kt`, `GameViewModel.kt` ou `DioramaGlView.kt`.
+## Mil Margens 3.0
+
+`WorldSnapshot.gridSize` define o stride de todas as grades. Saves anteriores ao esquema 4 assumem 96 células por lado. O gerador de mapas livres usa 128 por padrão. As cinco histórias usam o mapa clássico, incluindo as células originais de F01.
+
+`SolarClock` usa milissegundos simulados e preserva o instante solar no save. A 1×, um dia leva 900.000 ms. `ResidentAi` e o transporte avaliam o estado a cada quinze minutos do mundo. `WorldSimulation` mantém os checkpoints às 06h, 12h, 18h e 00h. A câmera muda o custo de apresentação dos moradores. As contas, o movimento lógico e os eventos seguem o relógio do mundo.
+
+| Módulo | Responsabilidade |
+|---|---|
+| `ResidentAi` | Utilidade, deslocamento local, vitais com convalescença durante o repouso, vínculos, memórias e habilidades, preservando ordens diretas do jogador sem interferência das rotinas de Histórias. |
+| `CivilizationEngine` | Povos nômades, cidades autônomas com expansão completa por eras (cais, pedreiras, clínicas, escolas, forjas), 4 estilos arquitetônicos (casas e praças 3D distintas), relações, continuidade familiar e administração. |
+| `EconomyEngine` | Circuito monetário fechado (folha salarial, consumo cotidiano, tarifas), preço, Gini, estoque e rotas físicas terrestres e marítimas multi-cais. |
+| `EcosystemEngine` | Clima regional, biomassa, fauna, poluição, cones vulcânicos 3D com pressão magmática e fumarolas, e propagação do fogo a cada marco. A produção de madeira, peixe e gado usa a biomassa local. |
+| `WatershedEngine` | Escoamento de chuva por cotas de relevo. A cobertura florestal reduz a vazão das encostas e protege o solo. A erosão persistida afeta a fertilidade e as cheias na várzea. Saves antigos começam com o solo íntegro. |
+| `EconomicAtlas` | Patrimônio residencial agregado em distritos de oito células, corrigido pelo índice de preços. Estoques e falta de rações alimentam as hachuras da lente. |
+| `GlTerrainManager` | Setores de 32 células, bordas contínuas, altura para sombras, água e dados cartográficos. Compara as grades imutáveis com o último snapshot consumido pela GL para recuperar setores alterados mesmo quando a thread perde estados intermediários. |
+
+O roteiro canônico continua usando o motor de Histórias e sua economia de distribuição. Os mundos livres e de Jornada integram os novos módulos. O desenvolvimento local pode rodar a suíte com `./gradlew :app:testDebugUnitTest`.

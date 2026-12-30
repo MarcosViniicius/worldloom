@@ -1,6 +1,7 @@
 package com.milmargens.ui.gl
 
 import android.opengl.GLES30
+import com.milmargens.sim.ArchitecturalStyle
 import com.milmargens.sim.StructureType
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -35,7 +36,17 @@ internal enum class MeshKind {
     SQUAD,
     FAUNA,
     RING_CURSOR,
-    CLOUD_PUFF
+    CLOUD_PUFF,
+    HOUSE_HIGHLAND,
+    HOUSE_MERCANTILE,
+    HOUSE_BOREAL,
+    PLAZA_HIGHLAND,
+    PLAZA_MERCANTILE,
+    PLAZA_BOREAL,
+    VOLCANO_CONE,
+    CARAVAN,
+    STAFF,
+    CRAFT_HAT
 }
 
 internal class GpuMesh(
@@ -65,11 +76,20 @@ internal class GlMeshLibrary {
 
     fun get(kind: MeshKind): GpuMesh? = meshes[kind]
 
-    fun meshForStructure(type: StructureType, level: Int, isComplete: Boolean): MeshKind {
+    fun meshForStructure(type: StructureType, level: Int, isComplete: Boolean,
+        style: ArchitecturalStyle = ArchitecturalStyle.RIVERINE): MeshKind {
         if (!isComplete) return MeshKind.SCAFFOLD
         return when (type) {
-            StructureType.PLAZA -> MeshKind.PLAZA
+            StructureType.PLAZA -> when (style) {
+                ArchitecturalStyle.HIGHLAND -> MeshKind.PLAZA_HIGHLAND
+                ArchitecturalStyle.MERCANTILE -> MeshKind.PLAZA_MERCANTILE
+                ArchitecturalStyle.BOREAL -> MeshKind.PLAZA_BOREAL
+                ArchitecturalStyle.RIVERINE -> MeshKind.PLAZA
+            }
             StructureType.HOUSE -> when {
+                style == ArchitecturalStyle.HIGHLAND -> MeshKind.HOUSE_HIGHLAND
+                style == ArchitecturalStyle.MERCANTILE -> MeshKind.HOUSE_MERCANTILE
+                style == ArchitecturalStyle.BOREAL -> MeshKind.HOUSE_BOREAL
                 level >= 3 -> MeshKind.HOUSE_L3
                 level == 2 -> MeshKind.HOUSE_L2
                 else -> MeshKind.HOUSE_L1
@@ -104,6 +124,90 @@ internal class GlMeshLibrary {
 
     private fun populateMesh(kind: MeshKind, b: MeshBuilder) {
         when (kind) {
+            MeshKind.HOUSE_HIGHLAND -> {
+                b.addBox(0f, 0.55f, 0f, 1.16f, 1.12f, 0.96f, 0.54f, 0.58f, 0.63f)
+                b.addBox(0f, 0.32f, 0f, 1.22f, 0.19f, 1.02f, 0.38f, 0.41f, 0.47f)
+                b.addGableRoof(0f, 1.10f, 0f, 1.24f, 0.87f, 1.08f, 0.26f, 0.32f, 0.42f)
+                b.addBox(0.34f, 1.65f, -0.18f, 0.18f, 0.53f, 0.20f, 0.54f, 0.58f, 0.63f)
+                b.addBox(-0.30f, 0.78f, 0.49f, 0.19f, 0.23f, 0.04f, 0.96f, 0.79f, 0.43f, 1f)
+            }
+            MeshKind.HOUSE_MERCANTILE -> {
+                b.addBox(0f, 0.43f, 0f, 1.32f, 0.80f, 1.14f, 0.90f, 0.69f, 0.38f)
+                b.addCylinder(0f, 0.83f, 0f, 0.58f, 0.47f, 0.24f, 10, 0.19f, 0.60f, 0.57f)
+                b.addCylinder(0f, 1.07f, 0f, 0.47f, 0.23f, 0.28f, 10, 0.21f, 0.67f, 0.63f)
+                b.addCylinder(0f, 1.35f, 0f, 0.23f, 0.025f, 0.22f, 10, 0.28f, 0.75f, 0.68f)
+                for (x in floatArrayOf(-0.42f, 0.42f)) {
+                    b.addBox(x, 0.35f, 0.66f, 0.14f, 0.66f, 0.18f, 0.96f, 0.77f, 0.46f)
+                }
+                b.addBox(0f, 0.36f, 0.58f, 0.38f, 0.52f, 0.03f, 0.53f, 0.35f, 0.24f)
+                b.addBox(0f, 0.69f, 0.63f, 1.05f, 0.10f, 0.25f, 0.36f, 0.71f, 0.64f, 0.5f)
+            }
+            MeshKind.HOUSE_BOREAL -> {
+                b.addBox(0f, 0.16f, 0f, 1.14f, 0.30f, 1.22f, 0.34f, 0.22f, 0.14f)
+                b.addGableRoof(0f, 0.32f, 0f, 1.28f, 0.88f, 1.44f, 0.65f, 0.59f, 0.40f)
+                b.addBox(0f, 0.52f, 0.72f, 0.20f, 0.62f, 0.05f, 0.29f, 0.21f, 0.15f)
+                b.addBox(-0.26f, 0.31f, 0.72f, 0.12f, 0.14f, 0.05f, 0.91f, 0.66f, 0.32f, 1f)
+            }
+            MeshKind.PLAZA_HIGHLAND -> {
+                // Highland slate citadel keep with corner bastions & glowing braziers
+                b.addBox(0f, -0.06f, 0f, 1.66f, 0.54f, 1.66f, 0.40f, 0.43f, 0.48f)
+                b.addBox(0f, 0.56f, 0f, 1.12f, 0.82f, 1.12f, 0.56f, 0.60f, 0.66f)
+                b.addPyramid(0f, 0.97f, 0f, 1.24f, 0.72f, 0.24f, 0.30f, 0.40f)
+                for (sx in listOf(-0.62f, 0.62f)) for (sz in listOf(-0.62f, 0.62f)) {
+                    b.addBox(sx, 0.48f, sz, 0.28f, 0.72f, 0.28f, 0.48f, 0.52f, 0.58f)
+                    b.addBox(sx, 0.90f, sz, 0.16f, 0.16f, 0.16f, 1.0f, 0.74f, 0.30f, matFlag = 1.0f)
+                }
+                b.addBox(0.54f, 1.25f, -0.54f, 0.05f, 1.45f, 0.05f, 0.36f, 0.36f, 0.40f)
+                b.addBox(0.77f, 1.72f, -0.54f, 0.42f, 0.28f, 0.05f, 0.92f, 0.92f, 0.92f, matFlag = 0.5f)
+            }
+            MeshKind.PLAZA_MERCANTILE -> {
+                // Ochre-and-turquoise domed bazaar court with corner minarets
+                b.addBox(0f, -0.06f, 0f, 1.66f, 0.48f, 1.66f, 0.84f, 0.68f, 0.40f)
+                b.addBox(0f, 0.48f, 0f, 1.24f, 0.66f, 1.24f, 0.93f, 0.76f, 0.46f)
+                b.addDome(0f, 0.81f, 0f, 0.58f, 0.68f, 12, 0.18f, 0.66f, 0.62f, matFlag = 0.5f)
+                b.addPyramid(0f, 1.49f, 0f, 0.16f, 0.32f, 1.0f, 0.86f, 0.36f, matFlag = 1.0f)
+                for (sx in listOf(-0.64f, 0.64f)) for (sz in listOf(-0.64f, 0.64f)) {
+                    b.addCylinder(sx, 0.18f, sz, 0.10f, 0.08f, 0.96f, 8, 0.92f, 0.78f, 0.50f)
+                    b.addBox(sx, 1.20f, sz, 0.15f, 0.15f, 0.15f, 1.0f, 0.84f, 0.38f, matFlag = 1.0f)
+                }
+            }
+            MeshKind.PLAZA_BOREAL -> {
+                // Boreal dark-pine hearth ring with runic timber totems & central bonfire
+                b.addCylinder(0f, -0.08f, 0f, 0.92f, 0.86f, 0.36f, 10, 0.38f, 0.28f, 0.20f)
+                b.addCylinder(0f, 0.28f, 0f, 0.38f, 0.32f, 0.18f, 8, 0.30f, 0.28f, 0.28f)
+                b.addCone(0f, 0.44f, 0f, 0.28f, 0.56f, 8, 1.0f, 0.54f, 0.14f, matFlag = 1.0f)
+                for (i in 0 until 6) {
+                    val ang = i * (PI.toFloat() / 3f)
+                    val px = cos(ang) * 0.68f
+                    val pz = sin(ang) * 0.68f
+                    b.addBox(px, 0.62f, pz, 0.11f, 0.92f, 0.11f, 0.34f, 0.22f, 0.14f)
+                }
+                b.addBox(0.56f, 1.15f, -0.40f, 0.05f, 1.38f, 0.05f, 0.38f, 0.24f, 0.15f)
+                b.addBox(0.78f, 1.58f, -0.40f, 0.40f, 0.28f, 0.05f, 0.90f, 0.90f, 0.90f, matFlag = 0.5f)
+            }
+            MeshKind.VOLCANO_CONE -> {
+                // Dark basalt volcanic cone with jagged caldera rim & molten magma pool
+                b.addCylinder(0f, -0.18f, 0f, 1.48f, 0.72f, 1.12f, 10, 0.22f, 0.20f, 0.20f)
+                b.addCylinder(0f, 0.90f, 0f, 0.74f, 0.54f, 0.36f, 10, 0.30f, 0.24f, 0.22f)
+                b.addCylinder(0f, 1.16f, 0f, 0.44f, 0.44f, 0.12f, 10, 1.0f, 0.36f, 0.06f, matFlag = 1.0f)
+            }
+            MeshKind.CARAVAN -> {
+                b.addBox(0f, 0.45f, 0f, 0.72f, 0.28f, 1.10f, 0.48f, 0.26f, 0.12f)
+                b.addGableRoof(0f, 0.61f, 0f, 0.82f, 0.42f, 1.16f, 0.90f, 0.78f, 0.55f)
+                for (x in floatArrayOf(-0.40f, 0.40f)) for (z in floatArrayOf(-0.39f, 0.39f)) {
+                    b.addBox(x, 0.24f, z, 0.12f, 0.44f, 0.39f, 0.38f, 0.25f, 0.15f)
+                }
+                b.addBox(0f, 0.42f, 0.93f, 0.31f, 0.38f, 0.65f, 0.44f, 0.34f, 0.23f)
+                b.addBox(0f, 0.58f, 1.25f, 0.20f, 0.35f, 0.20f, 0.40f, 0.30f, 0.21f)
+            }
+            MeshKind.STAFF -> {
+                b.addBox(0f, 0.38f, 0f, 0.045f, 0.8f, 0.045f, 0.53f, 0.33f, 0.17f)
+                b.addBox(0f, 0.81f, 0f, 0.09f, 0.09f, 0.09f, 0.76f, 0.57f, 0.29f)
+            }
+            MeshKind.CRAFT_HAT -> {
+                b.addCylinder(0f, 0f, 0f, 0.30f, 0.30f, 0.045f, 8, 0.75f, 0.57f, 0.33f)
+                b.addCylinder(0f, 0.04f, 0f, 0.19f, 0.13f, 0.17f, 8, 0.74f, 0.53f, 0.29f, 0.5f)
+            }
             MeshKind.PLAZA -> {
                 // Grand stepped civic stone plaza + terraced stone skirt + central obelisk + glowing lantern crown
                 b.addBox(0f, -0.08f, 0f, 1.62f, 0.56f, 1.62f, 0.62f, 0.60f, 0.54f)

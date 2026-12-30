@@ -2,6 +2,7 @@ package com.milmargens
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -22,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.milmargens.sim.GameMode
 import com.milmargens.ui.components.*
 import com.milmargens.ui.gl.DioramaGlView
 import com.milmargens.ui.theme.AppLanguage
@@ -31,6 +33,7 @@ import com.milmargens.ui.theme.tr
 import com.milmargens.viewmodel.AppScreen
 import com.milmargens.viewmodel.DockTab
 import com.milmargens.viewmodel.GameViewModel
+import com.milmargens.viewmodel.InspectionKind
 import com.milmargens.viewmodel.MilMargensUiState
 
 class MainActivity : ComponentActivity() {
@@ -38,7 +41,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
             val lang = if (state.prefs.languagePt) AppLanguage.PT_BR else AppLanguage.EN
@@ -77,6 +80,7 @@ private fun MilMargensApp(state: MilMargensUiState, viewModel: GameViewModel) {
             state.showPauseMenu -> viewModel.closePauseMenu()
             state.immersiveHudHidden -> viewModel.toggleImmersiveHud()
             state.orderingResidentId != null -> viewModel.clearActiveTool()
+            state.inspection != null -> viewModel.dismissInspection()
             state.selectedResidentId != null -> viewModel.selectResident(null)
             state.selectedPower != null || state.selectedBuildType != null -> viewModel.clearActiveTool()
             state.activeDockTab != DockTab.MAP -> viewModel.selectDockTab(DockTab.MAP)
@@ -85,13 +89,14 @@ private fun MilMargensApp(state: MilMargensUiState, viewModel: GameViewModel) {
     }
 
     val isHome = state.screen == AppScreen.HOME_HUB
-    val targetZoom = if (isHome) 0.68f else state.cameraZoom
-    val animDuration = if (state.prefs.reduceMotion) 0 else 580
-    val animatedZoom by animateFloatAsState(
-        targetValue = targetZoom,
+    val animDuration = if (state.prefs.reduceMotion) 0 else 520
+    val homeBlend by animateFloatAsState(
+        targetValue = if (isHome) 1f else 0f,
         animationSpec = tween(durationMillis = animDuration, easing = FastOutSlowInEasing),
-        label = "atlas_camera_zoom"
+        label = "atlas_home_blend"
     )
+    // Pure zero-lag cameraZoom during gameplay; smooth cinematic blend only when entering/leaving Home!
+    val renderedZoom = state.cameraZoom + (state.homeZoom - state.cameraZoom) * homeBlend
     val activeBrushRadius = when {
         isHome -> null
         state.selectedPower != null -> state.powerBrushRadius
@@ -111,7 +116,8 @@ private fun MilMargensApp(state: MilMargensUiState, viewModel: GameViewModel) {
             reduceMotion = state.prefs.reduceMotion,
             cameraCenterX = if (isHome) state.world.plazaX.toFloat() else state.cameraCenterX,
             cameraCenterY = if (isHome) state.world.plazaY.toFloat() else state.cameraCenterY,
-            cameraZoom = animatedZoom,
+            cameraZoom = renderedZoom,
+            targetCameraZoom = if (isHome) state.homeZoom else state.cameraZoom,
             cameraYawDeg = state.cameraYawDeg,
             selectedResidentId = state.selectedResidentId,
             orderingResidentId = state.orderingResidentId,
@@ -125,7 +131,10 @@ private fun MilMargensApp(state: MilMargensUiState, viewModel: GameViewModel) {
             invertCameraPan = state.prefs.invertCameraPan,
             tapOnlyPaint = state.prefs.tapOnlyPaint,
             onHomeSpin = viewModel::spinHomeOrbit,
+            onHomeZoom = viewModel::setHomeZoom,
+            onOrbit = viewModel::spinHomeOrbit,
             onCameraChange = viewModel::setCamera,
+            onCityInspect = { viewModel.openInspection(InspectionKind.CITY, it) },
             onTileInteract = viewModel::onTileTappedOrPainted
         )
 
@@ -281,6 +290,25 @@ private fun MilMargensApp(state: MilMargensUiState, viewModel: GameViewModel) {
             onDismiss = { viewModel.setShowFamilyCreator(false) }
         )
     }
+    if (state.screen == AppScreen.GAME_WORLD && !state.showPauseMenu) {
+        val inspection = state.inspection
+        val selected = state.selectedResidentId?.let(state.world::residentWithId)
+        if (inspection != null) {
+            LivingMapDialog(state, inspection, viewModel::dismissInspection, viewModel::manageCity, viewModel::observeCities,
+                viewModel::followVessel, viewModel::selectResident)
+        } else if (selected != null && state.world.mode != GameMode.STORY && state.editingResidentId == null &&
+            state.orderingResidentId == null && !state.immersiveHudHidden) {
+            LivingResidentDialog(
+                state.world, selected, state.followingResidentId == selected.id,
+                onClose = { viewModel.selectResident(null) },
+                onFollow = { viewModel.followResident(selected.id) },
+                onFamily = { viewModel.openInspection(InspectionKind.FAMILY, it) },
+                onAction = { viewModel.performResidentAction(selected.id, it) },
+                onOrder = { viewModel.startDirectOrderForResident(selected.id) },
+                onEdit = { viewModel.setEditingResident(selected.id) }
+            )
+        }
+    }
     state.editingResidentId?.let { rid ->
         state.world.residents.find { it.id == rid }?.let { res ->
             ResidentCustomizeDialog(
@@ -312,16 +340,18 @@ private fun GameWorldHudLayer(state: MilMargensUiState, viewModel: GameViewModel
                 onSettingsClick = { viewModel.setShowSettings(true) },
                 onTogglePause = viewModel::togglePause,
                 onStepDay = viewModel::stepOneDay,
-                onCycleSpeed = {
-                    val next = when (state.world.speedMultiplier) { 1 -> 2; 2 -> 4; else -> 1 }
-                    viewModel.setSpeed(next)
-                },
+                onSelectSpeed = viewModel::setSpeed,
                 onSelectScale = viewModel::setCameraScale,
+                onStepZoom = viewModel::stepCameraZoom,
                 onSelectLens = viewModel::setDataLens,
                 onCycleLight = viewModel::cycleLightMode,
                 onRotateCamera = viewModel::rotateCamera90,
                 onFocusLia = {
-                    val fav = state.world.livingResidents().firstOrNull { it.favorited }
+                    val fav = sequenceOf(
+                        state.world.livingResidents().asSequence(),
+                        state.world.neighbors.asSequence().flatMap { it.residents.asSequence().filter { r -> r.isAlive } },
+                        state.world.nomads.asSequence().flatMap { it.residents.asSequence().filter { r -> r.isAlive } }
+                    ).flatten().firstOrNull { it.favorited }
                     if (fav != null) viewModel.selectResident(fav.id)
                 },
                 onOpenGoal = { viewModel.setShowGoal(true) },
@@ -368,6 +398,8 @@ private fun GameWorldHudLayer(state: MilMargensUiState, viewModel: GameViewModel
                     onConstitutionChange = viewModel::updateConstitution,
                     onHoldFestival = viewModel::holdFestival,
                     onDiplomacyAction = viewModel::diplomacyAction,
+                    onManageCity = viewModel::manageCity,
+                    onObserveOnly = viewModel::observeCities,
                     onFoundNeighbor = viewModel::foundNeighborColony,
                     onClose = { viewModel.selectDockTab(DockTab.MAP) },
                     modifier = mod
@@ -393,8 +425,9 @@ private fun GameWorldHudLayer(state: MilMargensUiState, viewModel: GameViewModel
                 activeTab = state.activeDockTab,
                 onSelectTab = viewModel::selectDockTab,
                 modifier = Modifier
-                    .align(if (mirrored) Alignment.CenterEnd else Alignment.CenterStart)
-                    .padding(end = if (mirrored) 8.dp else 0.dp)
+                    .align(if (mirrored) Alignment.TopEnd else Alignment.TopStart)
+                    .statusBarsPadding()
+                    .padding(top = 58.dp, start = if (mirrored) 0.dp else 8.dp, end = if (mirrored) 8.dp else 0.dp)
             )
 
             if (state.activeDockTab != DockTab.MAP) {
@@ -428,7 +461,7 @@ private fun GameWorldHudLayer(state: MilMargensUiState, viewModel: GameViewModel
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                state.selectedResidentId?.let { id ->
+                state.selectedResidentId?.takeIf { state.world.mode == GameMode.STORY }?.let { id ->
                     state.world.residents.find { it.id == id }?.let { res ->
                         ResidentInspectorCard(
                             resident = res,
@@ -462,7 +495,7 @@ private fun GameWorldHudLayer(state: MilMargensUiState, viewModel: GameViewModel
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                state.selectedResidentId?.let { id ->
+                state.selectedResidentId?.takeIf { state.world.mode == GameMode.STORY }?.let { id ->
                     if (state.activeDockTab == DockTab.MAP) {
                         state.world.residents.find { it.id == id }?.let { res ->
                             ResidentInspectorCard(

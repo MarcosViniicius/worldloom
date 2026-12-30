@@ -56,10 +56,13 @@ fun WorldGeneratorDialog(
     var founder2Name by remember { mutableStateOf("Nara Luz") }
     var childName by remember { mutableStateOf("Ivo Luz") }
 
-    val params = remember(seed, format, water, relief, moisture, minerals) {
-        TerrainGenParams(seed, format, water, relief, moisture, minerals)
+    var gridSize by remember { mutableIntStateOf(LARGE_GRID_SIZE) }
+    var volcanoes by remember { mutableStateOf(false) }
+    var faunaDensity by remember { mutableFloatStateOf(1f) }
+    val params = remember(seed, format, water, relief, moisture, minerals, gridSize, volcanoes, faunaDensity) {
+        TerrainGenParams(seed, format, water, relief, moisture, minerals, gridSize, volcanoes, faunaDensity)
     }
-    val preview = remember(params) { TerrainGenerator.generate(params) }
+    val preview = remember(seed, format, water, relief, moisture, minerals, gridSize) { TerrainGenerator.generate(params) }
 
     val stepTabs = remember(lang) {
         listOf(
@@ -102,13 +105,13 @@ fun WorldGeneratorDialog(
                     ) {
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             val step = 2
-                            val cellW = size.width / (WORLD_SIZE / step)
-                            val cellH = size.height / (WORLD_SIZE / step)
+                            val cellW = size.width / (params.gridSize / step)
+                            val cellH = size.height / (params.gridSize / step)
                             var py = 0
-                            while (py < WORLD_SIZE) {
+                            while (py < params.gridSize) {
                                 var px = 0
-                                while (px < WORLD_SIZE) {
-                                    val i = py * WORLD_SIZE + px
+                                while (px < params.gridSize) {
+                                    val i = py * params.gridSize + px
                                     val e = preview.elevation[i]
                                     val eW = if (px > 0) preview.elevation[i - 1] else e
                                     val b = Biome.fromId(preview.biomeIds[i])
@@ -138,18 +141,35 @@ fun WorldGeneratorDialog(
                                 }
                                 py += step
                             }
-                            drawCircle(
-                                Color(0xFF4CC5B5),
-                                radius = 7.5f,
-                                center = Offset((preview.suggestedPlazaX / step.toFloat()) * cellW, (preview.suggestedPlazaY / step.toFloat()) * cellH)
-                            )
-                            if (startType == WorldStartType.CONTESTED_BASIN) {
+                            if (startType != WorldStartType.SPONTANEOUS && startType != WorldStartType.VIRGIN_LAND) {
+                                drawCircle(
+                                    Color(0xFF4CC5B5),
+                                    radius = 7.5f,
+                                    center = Offset((preview.suggestedPlazaX / step.toFloat()) * cellW, (preview.suggestedPlazaY / step.toFloat()) * cellH)
+                                )
+                            }
+                            if (startType == WorldStartType.CONTESTED_BASIN || startType == WorldStartType.SPONTANEOUS) {
                                 preview.neighborSites.forEachIndexed { idx, site ->
                                     drawCircle(
                                         if (idx == 0) Color(0xFFE5B85C) else Color(0xFFE86F72),
                                         radius = 6f,
                                         center = Offset((site.first / step.toFloat()) * cellW, (site.second / step.toFloat()) * cellH)
                                     )
+                                }
+                            }
+                            if (volcanoes) {
+                                var drawnVolcanoes = 0
+                                for (vy in 10 until params.gridSize - 10 step 12) {
+                                    for (vx in 10 until params.gridSize - 10 step 12) {
+                                        if (drawnVolcanoes < 3 && preview.elevation[vy * params.gridSize + vx] >= 3) {
+                                            drawCircle(
+                                                Color(0xFFFF5722),
+                                                radius = 6.5f,
+                                                center = Offset((vx / step.toFloat()) * cellW, (vy / step.toFloat()) * cellH)
+                                            )
+                                            drawnVolcanoes++
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -190,9 +210,14 @@ fun WorldGeneratorDialog(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        LegendDot(Color(0xFF4CC5B5), tr(lang, "Sua Cidade", "Your City"))
-                        LegendDot(Color(0xFFE5B85C), tr(lang, "Vizinhos", "Neighbors"))
+                        if (startType != WorldStartType.SPONTANEOUS) {
+                            LegendDot(Color(0xFF4CC5B5), tr(lang, "Sua Cidade", "Your City"))
+                        }
+                        LegendDot(Color(0xFFE5B85C), if (startType == WorldStartType.SPONTANEOUS) tr(lang, "Nômades", "Nomads") else tr(lang, "Vizinhos", "Neighbors"))
                         LegendDot(WorldPalette.OreVein, tr(lang, "Minério", "Ore"))
+                        if (volcanoes) {
+                            LegendDot(Color(0xFFFF5722), tr(lang, "Vulcões", "Volcanoes"))
+                        }
                     }
                 }
             }
@@ -275,23 +300,46 @@ fun WorldGeneratorDialog(
                             scrollable = false
                         )
 
-                        Text(tr(lang, "Formato Geográfico", "Geographic Format"), style = MaterialTheme.typography.labelLarge, color = c.tinta)
+                        Text(tr(lang, "Escala do mapa", "Map size"), style = MaterialTheme.typography.labelLarge, color = c.tinta)
                         AtlasSegmentedBar(
-                            items = GeoFormat.entries.map { AtlasSegmentItem(it, tr(lang, it.titlePt, it.titleEn)) },
-                            selected = format,
-                            onSelect = { format = it },
-                            accentColor = c.latao,
-                            scrollable = true
-                        )
-
-                        Text(tr(lang, "Início do Mundo", "World Start"), style = MaterialTheme.typography.labelLarge, color = c.tinta)
-                        AtlasSegmentedBar(
-                            items = WorldStartType.entries.map { AtlasSegmentItem(it, tr(lang, it.titlePt, it.titleEn)) },
-                            selected = startType,
-                            onSelect = { startType = it },
+                            items = listOf(
+                                AtlasSegmentItem(LARGE_GRID_SIZE, tr(lang, "Grande · 128×128", "Large · 128×128")),
+                                AtlasSegmentItem(CLASSIC_GRID_SIZE, tr(lang, "Clássico · 96×96", "Classic · 96×96"))
+                            ),
+                            selected = gridSize,
+                            onSelect = { gridSize = it },
                             accentColor = c.acao,
                             scrollable = true
                         )
+
+                        GeneratorChoice(
+                            label = tr(lang, "Formato geográfico", "Geographic format"),
+                            tag = "generator_geography",
+                            options = GeoFormat.entries,
+                            selected = format,
+                            onSelect = { format = it },
+                            title = { tr(lang, it.titlePt, it.titleEn) }
+                        )
+
+                        GeneratorChoice(
+                            label = tr(lang, "Início do mundo", "World start"),
+                            tag = "generator_start_type",
+                            options = listOf(WorldStartType.SPONTANEOUS, WorldStartType.CONTESTED_BASIN,
+                                WorldStartType.FIRST_VILLAGE, WorldStartType.VIRGIN_LAND),
+                            selected = startType,
+                            onSelect = { startType = it },
+                            title = { tr(lang, it.titlePt, it.titleEn) }
+                        )
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(tr(lang, "Cadeia vulcânica", "Volcanic chain"), style = MaterialTheme.typography.labelLarge,
+                                color = c.tinta, modifier = Modifier.weight(1f))
+                            Switch(checked = volcanoes, onCheckedChange = { volcanoes = it },
+                                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag("generator_volcanic_chain"))
+                        }
+                        Text("${tr(lang, "Densidade de fauna", "Wildlife density")} · ${(faunaDensity * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelLarge, color = c.tinta)
+                        Slider(value = faunaDensity, onValueChange = { faunaDensity = it }, valueRange = 0f..2f,
+                            steps = 7, modifier = Modifier.heightIn(min = 48.dp).testTag("generator_fauna_density"))
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
@@ -330,6 +378,37 @@ fun WorldGeneratorDialog(
 
             if (!isLandscape || familyTab) {
                 foundButton()
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> GeneratorChoice(label: String, tag: String, options: List<T>, selected: T,
+    onSelect: (T) -> Unit, title: (T) -> String) {
+    val colors = MilTheme.colors
+    var expanded by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+        Text(label, style = MaterialTheme.typography.labelLarge, color = colors.tinta)
+        Box {
+            Surface(
+                onClick = { expanded = true },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(tag),
+                shape = RoundedCornerShape(10.dp), color = colors.rebaixo, border = BorderStroke(1.dp, colors.linha)
+            ) {
+                Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(title(selected), style = MaterialTheme.typography.bodyMedium, color = colors.tinta, modifier = Modifier.weight(1f))
+                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, tint = colors.acao)
+                }
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                for (option in options) {
+                    DropdownMenuItem(text = { Text(title(option)) }, onClick = {
+                        expanded = false
+                        onSelect(option)
+                    }, modifier = Modifier.heightIn(min = 48.dp))
+                }
             }
         }
     }

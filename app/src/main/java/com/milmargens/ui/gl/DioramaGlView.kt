@@ -8,6 +8,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateRotation
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,6 +32,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.milmargens.R
 import com.milmargens.sim.*
 import com.milmargens.ui.components.romanEra
+import com.milmargens.ui.theme.LocalAppLanguage
+import com.milmargens.ui.theme.tr
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.max
 import kotlin.math.min
@@ -54,6 +57,7 @@ fun DioramaGlView(
     cameraCenterX: Float,
     cameraCenterY: Float,
     cameraZoom: Float,
+    targetCameraZoom: Float = cameraZoom,
     cameraYawDeg: Float,
     selectedResidentId: Int?,
     orderingResidentId: Int?,
@@ -67,11 +71,16 @@ fun DioramaGlView(
     invertCameraPan: Boolean = false,
     tapOnlyPaint: Boolean = false,
     onHomeSpin: (Float) -> Unit = {},
+    onHomeZoom: (Float) -> Unit = {},
+    onOrbit: (Float) -> Unit,
     onCameraChange: (Float, Float, Float) -> Unit,
+    onCityInspect: (Int) -> Unit,
     onTileInteract: (Int, Int, Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val lang = LocalAppLanguage.current
+    val popSuffix = tr(lang, "hab", "pop")
     val camera = remember { GlCameraController() }
     val stateRef = remember { AtomicReference<RenderSceneState?>(null) }
     val renderer = remember { MilMargensGlRenderer(stateRef) }
@@ -99,13 +108,15 @@ fun DioramaGlView(
             activeBrushRadius = if (isHomeShowcase) null else activeBrushRadius,
             isPaintMode = !isHomeShowcase && isPaintMode,
             selectedBuildType = if (isHomeShowcase) null else selectedBuildType,
+            isColorblindMode = isColorblindMode,
             isHomeShowcase = isHomeShowcase
         )
     )
 
     val currentCamX by rememberUpdatedState(cameraCenterX)
     val currentCamY by rememberUpdatedState(cameraCenterY)
-    val currentZoom by rememberUpdatedState(cameraZoom)
+    val currentZoom by rememberUpdatedState(targetCameraZoom)
+    val currentYaw by rememberUpdatedState(cameraYawDeg)
     val currentBrush by rememberUpdatedState(activeBrushRadius)
     val currentPaintMode by rememberUpdatedState(isPaintMode)
     val currentBuildType by rememberUpdatedState(selectedBuildType)
@@ -115,9 +126,12 @@ fun DioramaGlView(
     val currentSensitivity by rememberUpdatedState(cameraSensitivity.coerceIn(0.5f, 1.8f))
     val currentInvertPan by rememberUpdatedState(invertCameraPan)
     val currentTapOnly by rememberUpdatedState(tapOnlyPaint)
+    val currentOnOrbit by rememberUpdatedState(onOrbit)
     val currentOnHomeSpin by rememberUpdatedState(onHomeSpin)
+    val currentOnHomeZoom by rememberUpdatedState(onHomeZoom)
     val currentOnCamera by rememberUpdatedState(onCameraChange)
     val currentOnInteract by rememberUpdatedState(onTileInteract)
+    val currentOnCityInspect by rememberUpdatedState(onCityInspect)
 
     var glViewRef by remember { mutableStateOf<GLSurfaceView?>(null) }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -187,6 +201,8 @@ fun DioramaGlView(
                     setRenderer(renderer)
                     renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
                     preserveEGLContextOnPause = true
+                    isClickable = false
+                    isFocusable = false
                     glViewRef = this
                 }
             },
@@ -202,17 +218,31 @@ fun DioramaGlView(
                     awaitEachGesture {
                         val firstDown = awaitFirstDown(requireUnconsumed = false)
 
-                        // Interactive Planet Spin right on the Home Showcase!
+                        // Interactive Planet Spin & Pinch Zoom right on the Home Showcase!
                         if (currentHomeShowcase) {
+                            var homeGestureZoom = currentZoom
                             while (true) {
                                 val event = awaitPointerEvent()
                                 val pressed = event.changes.filter { it.pressed }
                                 if (pressed.isEmpty()) break
-                                val ch = pressed.first()
-                                val dx = ch.position.x - ch.previousPosition.x
-                                if (kotlin.math.abs(dx) > 0.5f) {
-                                    currentOnHomeSpin(dx * 0.25f)
-                                    ch.consume()
+                                if (pressed.size >= 2) {
+                                    val zc = event.calculateZoom()
+                                    if (zc.isFinite() && zc > 0.01f && kotlin.math.abs(zc - 1f) > 0.001f) {
+                                        homeGestureZoom = (homeGestureZoom * zc).coerceIn(0.30f, 1.85f)
+                                        currentOnHomeZoom(homeGestureZoom)
+                                    }
+                                    val pan = event.calculatePan()
+                                    if (kotlin.math.abs(pan.x) > 0.4f) {
+                                        currentOnHomeSpin(pan.x * 0.22f)
+                                    }
+                                    pressed.forEach { if (it.positionChanged()) it.consume() }
+                                } else {
+                                    val ch = pressed.first()
+                                    val dx = ch.position.x - ch.previousPosition.x
+                                    if (kotlin.math.abs(dx) > 0.5f) {
+                                        currentOnHomeSpin(dx * 0.25f)
+                                        ch.consume()
+                                    }
                                 }
                             }
                             return@awaitEachGesture
@@ -225,6 +255,12 @@ fun DioramaGlView(
                         var lastPaintedTile: Pair<Int, Int>? = null
                         var lastPaintTimeMs = 0L
 
+                        // Local gesture accumulators prevent 120Hz touch events from losing deltas between recompositions!
+                        var liveCamX = currentCamX
+                        var liveCamY = currentCamY
+                        var liveZoom = currentZoom
+                        var liveYaw = currentYaw
+
                         val downTile = camera.screenToGrid(firstDown.position.x, firstDown.position.y, currentWorld)
                         hoverTile = downTile
 
@@ -235,23 +271,58 @@ fun DioramaGlView(
 
                             val panSign = if (currentInvertPan) -1f else 1f
                             val sens = currentSensitivity
+                            val worldLimit = currentWorld.gridSize.toFloat()
 
                             if (pressed.size >= 2) {
                                 moved = true
                                 multiTouchUsed = true
-                                val zoomChange = event.calculateZoom()
+                                hoverTile = null
+                                val p0 = pressed[0]
+                                val p1 = pressed[1]
+                                val zoomChange = if (p0.previousPressed && p1.previousPressed) {
+                                    val prevSpan = (p0.previousPosition - p1.previousPosition).getDistance()
+                                    val currSpan = (p0.position - p1.position).getDistance()
+                                    if (prevSpan > 8f && currSpan > 8f) currSpan / prevSpan else event.calculateZoom()
+                                } else event.calculateZoom()
                                 val pan = event.calculatePan()
-                                val newZoom = (currentZoom * zoomChange).coerceIn(0.45f, 4.2f)
+                                val rotation = event.calculateRotation()
+                                if (zoomChange.isFinite() && zoomChange > 0.01f) {
+                                    liveZoom = (liveZoom * zoomChange).coerceIn(0.28f, 4.5f)
+                                }
+                                camera.updateMatrices(
+                                    liveCamX,
+                                    liveCamY,
+                                    liveZoom,
+                                    liveYaw,
+                                    size.width.coerceAtLeast(1),
+                                    size.height.coerceAtLeast(1)
+                                )
                                 val (dGx, dGz) = camera.screenDeltaToWorldPan(pan.x * sens * panSign, pan.y * sens * panSign)
-                                currentOnCamera(currentCamX + dGx, currentCamY + dGz, newZoom)
-                                pressed.forEach { if (it.positionChanged()) it.consume() }
-                            } else if (!multiTouchUsed) {
+                                liveCamX = (liveCamX + dGx).coerceIn(0f, worldLimit)
+                                liveCamY = (liveCamY + dGz).coerceIn(0f, worldLimit)
+                                if (rotation.isFinite() && kotlin.math.abs(rotation) > 0.08f) {
+                                    liveYaw = (liveYaw + rotation + 360f) % 360f
+                                    currentOnOrbit(rotation)
+                                }
+                                // Push directly to GL thread for 0ms visual feedback before Compose even recomposes!
+                                stateRef.get()?.let { prev ->
+                                    stateRef.set(prev.copy(
+                                        cameraCenterX = liveCamX,
+                                        cameraCenterY = liveCamY,
+                                        cameraZoom = liveZoom,
+                                        cameraYawDeg = liveYaw,
+                                        hoverTile = null
+                                    ))
+                                }
+                                currentOnCamera(liveCamX, liveCamY, liveZoom)
+                                pressed.forEach { ch -> ch.consume() }
+                            } else {
                                 val ch = pressed.first()
                                 val delta = ch.position - ch.previousPosition
                                 maxDist = max(maxDist, (ch.position - firstDown.position).getDistance())
-                                if (maxDist > 24f) moved = true
+                                if (maxDist > 20f) moved = true
 
-                                val painting = currentBrush != null && currentPaintMode && currentOrdering == null
+                                val painting = !multiTouchUsed && currentBrush != null && currentPaintMode && currentOrdering == null
                                 if (painting && !currentTapOnly) {
                                     val tile = camera.screenToGrid(ch.position.x, ch.position.y, currentWorld)
                                     hoverTile = tile
@@ -270,8 +341,25 @@ fun DioramaGlView(
                                     }
                                     if (ch.positionChanged()) ch.consume()
                                 } else if (moved) {
+                                    camera.updateMatrices(
+                                        liveCamX,
+                                        liveCamY,
+                                        liveZoom,
+                                        liveYaw,
+                                        size.width.coerceAtLeast(1),
+                                        size.height.coerceAtLeast(1)
+                                    )
                                     val (dGx, dGz) = camera.screenDeltaToWorldPan(delta.x * sens * panSign, delta.y * sens * panSign)
-                                    currentOnCamera(currentCamX + dGx, currentCamY + dGz, currentZoom)
+                                    liveCamX = (liveCamX + dGx).coerceIn(0f, worldLimit)
+                                    liveCamY = (liveCamY + dGz).coerceIn(0f, worldLimit)
+                                    stateRef.get()?.let { prev ->
+                                        stateRef.set(prev.copy(
+                                            cameraCenterX = liveCamX,
+                                            cameraCenterY = liveCamY,
+                                            cameraZoom = liveZoom
+                                        ))
+                                    }
+                                    currentOnCamera(liveCamX, liveCamY, liveZoom)
                                     if (ch.positionChanged()) ch.consume()
                                 }
                             }
@@ -281,7 +369,12 @@ fun DioramaGlView(
                             val upTile = hoverTile ?: downTile
                             val isSingleBuildDrop = currentBuildType != null && currentPaintMode && !dragPaintedAny && !currentTapOnly
                             if (!moved || isSingleBuildDrop) {
-                                currentOnInteract(upTile.first, upTile.second, false)
+                                val cityBanner = if (!moved && currentOrdering == null &&
+                                    (currentBrush == null || !currentPaintMode)) {
+                                    camera.bannerAt(currentWorld, firstDown.position.x, firstDown.position.y)
+                                } else null
+                                if (cityBanner == null) currentOnInteract(upTile.first, upTile.second, false)
+                                else currentOnCityInspect(cityBanner)
                             }
                         }
                         hoverTile = null
@@ -302,7 +395,7 @@ fun DioramaGlView(
             // 1. 3D-Projected Diplomacy, Trade & War Arcs (Okabe-Ito colorblind-aware)
             val pH = sampleTerrainHeight(world, world.plazaX.toFloat(), world.plazaY.toFloat())
             val homePos = camera.projectToScreen(world.plazaX.toFloat(), pH + 1.8f, world.plazaY.toFloat())
-            if (homePos != null) {
+            if (homePos != null && (!world.isSpontaneous || world.residents.isNotEmpty())) {
                 world.neighbors.forEach { nb ->
                     val col = when {
                         nb.hasDispute -> if (isColorblindMode) Color(0xFFE67E22) else Color(0xFFD94A4A)
@@ -319,6 +412,33 @@ fun DioramaGlView(
                     arcPath.moveTo(homePos.first, homePos.second)
                     arcPath.quadraticTo(midX, midY, destPos.first, destPos.second)
                     drawPath(arcPath, col.copy(alpha = 0.84f), style = Stroke(width = 3.2f, pathEffect = arcDashEffect))
+                }
+            } else if (world.isObserving && world.neighbors.size >= 2) {
+                for (i in world.neighbors.indices) {
+                    val a = world.neighbors[i]
+                    val aH = sampleTerrainHeight(world, a.x.toFloat(), a.y.toFloat())
+                    val aPos = camera.projectToScreen(a.x.toFloat(), aH + 1.8f, a.y.toFloat()) ?: continue
+                    for (j in i + 1 until world.neighbors.size) {
+                        val b = world.neighbors[j]
+                        val rel = a.profile.diplomacy[b.id] ?: b.profile.diplomacy[a.id] ?: 0
+                        val activeTrade = world.caravans.any {
+                            (it.fromCityId == a.id && it.toCityId == b.id) || (it.fromCityId == b.id && it.toCityId == a.id)
+                        }
+                        val col = when {
+                            rel <= -50 -> if (isColorblindMode) Color(0xFFE67E22) else Color(0xFFD94A4A)
+                            rel >= 55 -> if (isColorblindMode) Color(0xFF56B4E9) else Color(0xFF4CC5B5)
+                            activeTrade -> Color(0xFFD9A74A)
+                            else -> continue
+                        }
+                        val bH = sampleTerrainHeight(world, b.x.toFloat(), b.y.toFloat())
+                        val bPos = camera.projectToScreen(b.x.toFloat(), bH + 1.8f, b.y.toFloat()) ?: continue
+                        val midX = (aPos.first + bPos.first) * 0.5f
+                        val midY = min(aPos.second, bPos.second) - 32f
+                        arcPath.reset()
+                        arcPath.moveTo(aPos.first, aPos.second)
+                        arcPath.quadraticTo(midX, midY, bPos.first, bPos.second)
+                        drawPath(arcPath, col.copy(alpha = 0.80f), style = Stroke(width = 2.8f, pathEffect = arcDashEffect))
+                    }
                 }
             }
 
@@ -371,16 +491,18 @@ fun DioramaGlView(
             }
 
             val playerAccent = if (isDarkTheme) 0xFF4CC5B5.toInt() else 0xFF0A5E56.toInt()
-            drawAtlasBanner(
+            if (!world.isSpontaneous || world.residents.isNotEmpty()) drawAtlasBanner(
                 wx = world.plazaX.toFloat(),
                 wz = world.plazaY.toFloat(),
                 title = if (distantLod) "✦ ${world.cityName.uppercase()} · ${romanEra(world.era)}" else "✦ ${world.cityName.uppercase()}",
-                sub = if (distantLod) null else "Era ${romanEra(world.era)} · ${world.livingResidents().size} hab",
+                sub = if (distantLod) null else "Era ${romanEra(world.era)} · ${world.livingResidents().size} $popSuffix",
                 accentArgb = playerAccent
             )
             world.neighbors.forEach { nb ->
                 val tag = when {
                     nb.hasDispute -> "⚔ "
+                    nb.profile.rebelOriginId != null -> "▲ "
+                    nb.profile.protectorCityId != null -> "◇ "
                     nb.federationMember -> "♛ "
                     nb.isAllied -> "✦ "
                     else -> "◆ "
@@ -389,14 +511,14 @@ fun DioramaGlView(
                     wx = nb.x.toFloat(),
                     wz = nb.y.toFloat(),
                     title = "$tag${nb.name.uppercase()}",
-                    sub = if (distantLod) null else "Era ${romanEra(nb.era)} · ${nb.population} hab",
+                    sub = if (distantLod) null else "Era ${romanEra(nb.era)} · ${nb.population} $popSuffix",
                     accentArgb = nb.bannerColorHex.toInt()
                 )
             }
 
             // 3. Selected Resident Nameplate & Active Order Path
             selectedResidentId?.let { id ->
-                world.residents.find { it.id == id && it.isAlive }?.let { r ->
+                world.residentWithId(id)?.takeIf { it.isAlive }?.let { r ->
                     val h = sampleTerrainHeight(world, r.worldX, r.worldY) + 1.6f
                     camera.projectToScreen(r.worldX, h, r.worldY)?.let { sp ->
                         val label = r.name

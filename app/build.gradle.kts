@@ -12,8 +12,8 @@ android {
         applicationId = "com.aistudio.milmargens.vrmkqp"
         minSdk = 24
         targetSdk = 36
-        versionCode = 13
-        versionName = "2.2.0"
+        versionCode = 14
+        versionName = "3.0.0"
     }
 
     signingConfigs {
@@ -63,4 +63,5 @@ dependencies {
     implementation(libs.androidx.material.icons.extended)
     // implementation(libs.coil.compose) // Unused: all visuals are procedural OpenGL ES 3.0 & Compose vectors
     implementation(libs.kotlinx.serialization.json)
+    testImplementation("junit:junit:4.13.2")
 }

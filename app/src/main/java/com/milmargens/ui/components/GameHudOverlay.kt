@@ -53,8 +53,9 @@ fun TopHudPillBar(
     onSettingsClick: () -> Unit,
     onTogglePause: () -> Unit,
     onStepDay: () -> Unit,
-    onCycleSpeed: () -> Unit,
+    onSelectSpeed: (Int) -> Unit,
     onSelectScale: (CameraScale) -> Unit,
+    onStepZoom: (Float) -> Unit,
     onSelectLens: (DataLens) -> Unit,
     onCycleLight: () -> Unit,
     onRotateCamera: () -> Unit,
@@ -66,7 +67,17 @@ fun TopHudPillBar(
     val c = MilTheme.colors
     val lang = LocalAppLanguage.current
     val w = state.world
-    val animatedTreasury by animateIntAsState(targetValue = w.treasury, label = "treasury_anim")
+    val regionalTemperature = RegionalClimate.averageAt(w, state.cameraCenterX.toInt(), state.cameraCenterY.toInt())
+    val displayedCity = if (w.isObserving) tr(lang, "Atlas Vivo", "Living Atlas") else w.cityName
+    val displayedEra = if (w.isObserving) maxOf(w.era, w.neighbors.maxOfOrNull { it.era } ?: 1) else w.era
+    val displayedPopulation = w.totalLivingPopulation()
+    val displayedFood = if (w.isObserving && w.residents.isEmpty()) {
+        w.neighbors.sumOf { it.profile.stock.food } + w.nomads.sumOf { it.stock }
+    } else w.foodFree
+    val rawTreasury = if (w.isObserving && w.residents.isEmpty()) {
+        w.neighbors.sumOf { it.treasury }
+    } else w.treasury
+    val animatedTreasury by animateIntAsState(targetValue = rawTreasury, label = "treasury_anim")
 
     var scaleMenuOpen by remember { mutableStateOf(false) }
     var viewMenuOpen by remember { mutableStateOf(false) }
@@ -112,7 +123,7 @@ fun TopHudPillBar(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "${w.cityName} · D${w.day}",
+                        text = "$displayedCity · D${w.day} · ${solarTimeLabel(w)}",
                         style = MilTheme.mono(sizeSp = 11.5f, bold = true),
                         color = c.tinta
                     )
@@ -168,18 +179,18 @@ fun TopHudPillBar(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     CityEmblemPill(
-                        cityName = w.cityName,
-                        era = w.era,
-                        pop = w.livingResidents().size,
+                        cityName = displayedCity,
+                        era = displayedEra,
+                        pop = displayedPopulation,
                         compact = true,
                         onMenuClick = onMenuClick
                     )
                     TimeInstrumentPill(
                         w = w,
-                        compact = true,
+                        temperature = regionalTemperature,
                         onTogglePause = onTogglePause,
                         onStepDay = onStepDay,
-                        onCycleSpeed = onCycleSpeed
+                        onSelectSpeed = onSelectSpeed
                     )
                 }
 
@@ -188,8 +199,8 @@ fun TopHudPillBar(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     TelemetryInstrumentPill(
-                        foodFree = w.foodFree,
-                        popCount = w.livingResidents().size,
+                        foodFree = displayedFood,
+                        popCount = displayedPopulation,
                         treasury = animatedTreasury,
                         trust = w.trust,
                         protestActive = w.protestActive
@@ -199,6 +210,7 @@ fun TopHudPillBar(
                         expanded = scaleMenuOpen,
                         onOpen = { scaleMenuOpen = true },
                         onDismiss = { scaleMenuOpen = false },
+                        onStepZoom = onStepZoom,
                         onSelect = { onSelectScale(it); scaleMenuOpen = false }
                     )
                     AtlasViewPopoverButton(
@@ -232,9 +244,9 @@ fun TopHudPillBar(
             ) {
                 if (!mirroredPortrait) {
                     CityEmblemPill(
-                        cityName = w.cityName,
-                        era = w.era,
-                        pop = w.livingResidents().size,
+                        cityName = displayedCity,
+                        era = displayedEra,
+                        pop = displayedPopulation,
                         compact = false,
                         onMenuClick = onMenuClick
                     )
@@ -243,8 +255,8 @@ fun TopHudPillBar(
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         TelemetryInstrumentPill(
-                            foodFree = w.foodFree,
-                            popCount = w.livingResidents().size,
+                            foodFree = displayedFood,
+                            popCount = displayedPopulation,
                             treasury = animatedTreasury,
                             trust = w.trust,
                             protestActive = w.protestActive
@@ -270,17 +282,17 @@ fun TopHudPillBar(
                             onClick = onToggleImmersive
                         )
                         TelemetryInstrumentPill(
-                            foodFree = w.foodFree,
-                            popCount = w.livingResidents().size,
+                            foodFree = displayedFood,
+                            popCount = displayedPopulation,
                             treasury = animatedTreasury,
                             trust = w.trust,
                             protestActive = w.protestActive
                         )
                     }
                     CityEmblemPill(
-                        cityName = w.cityName,
-                        era = w.era,
-                        pop = w.livingResidents().size,
+                        cityName = displayedCity,
+                        era = displayedEra,
+                        pop = displayedPopulation,
                         compact = false,
                         onMenuClick = onMenuClick
                     )
@@ -295,10 +307,10 @@ fun TopHudPillBar(
             ) {
                 TimeInstrumentPill(
                     w = w,
-                    compact = false,
+                    temperature = regionalTemperature,
                     onTogglePause = onTogglePause,
                     onStepDay = onStepDay,
-                    onCycleSpeed = onCycleSpeed
+                    onSelectSpeed = onSelectSpeed
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -309,6 +321,7 @@ fun TopHudPillBar(
                         expanded = scaleMenuOpen,
                         onOpen = { scaleMenuOpen = true },
                         onDismiss = { scaleMenuOpen = false },
+                        onStepZoom = onStepZoom,
                         onSelect = { onSelectScale(it); scaleMenuOpen = false }
                     )
                     AtlasViewPopoverButton(
@@ -333,7 +346,11 @@ fun TopHudPillBar(
                 shape = RoundedCornerShape(12.dp),
                 color = c.vidroHud,
                 border = BorderStroke(1.2.dp, c.informacao),
-                shadowElevation = 3.dp
+                shadowElevation = 3.dp,
+                modifier = if (isLandscape) Modifier.padding(
+                    start = if (state.prefs.leftHandedLandscape) 0.dp else 72.dp,
+                    end = if (state.prefs.leftHandedLandscape) 72.dp else 0.dp
+                ) else Modifier
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
@@ -461,53 +478,79 @@ private fun TelemetryMonoStat(icon: ImageVector, value: String, tint: Color) {
     }
 }
 
+private fun solarTimeLabel(world: WorldSnapshot): String {
+    val minute = SolarClock.minuteOfDay(world)
+    return (minute / 60).toString().padStart(2, '0') + ":" + (minute % 60).toString().padStart(2, '0')
+}
+
 @Composable
 private fun TimeInstrumentPill(
     w: WorldSnapshot,
-    compact: Boolean,
+    temperature: Int,
     onTogglePause: () -> Unit,
     onStepDay: () -> Unit,
-    onCycleSpeed: () -> Unit
+    onSelectSpeed: (Int) -> Unit
 ) {
-    val c = MilTheme.colors
+    val colors = MilTheme.colors
     val lang = LocalAppLanguage.current
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = c.vidroHud,
-        border = BorderStroke(1.1.dp, if (w.paused) c.poder else c.lataoFilete),
-        shadowElevation = 4.dp
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(end = 4.dp)
+    var menuOpen by remember { mutableStateOf(false) }
+    val clock = solarTimeLabel(w)
+    val period = when (SolarClock.minuteOfDay(w) / 60) {
+        in 5..11 -> tr(lang, "Manhã", "Morning")
+        in 12..16 -> tr(lang, "Sol alto", "High sun")
+        in 17..19 -> tr(lang, "Entardecer", "Dusk")
+        else -> tr(lang, "Noite", "Night")
+    }
+    Box {
+        Surface(
+            onClick = { menuOpen = true },
+            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag("time_speed_button"),
+            shape = RoundedCornerShape(14.dp),
+            color = colors.vidroHud,
+            border = BorderStroke(1.dp, if (w.paused) colors.poder else colors.lataoFilete)
         ) {
-            IconButton(onClick = onTogglePause, modifier = Modifier.testTag("time_pause_button")) {
-                Icon(
-                    if (w.paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                    contentDescription = tr(lang, "Pausar ou continuar", "Pause or play"),
-                    tint = if (w.paused) c.poder else c.acao
+            Column(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    "$clock · ${temperature}°C",
+                    style = MilTheme.mono(sizeSp = 11f, bold = true),
+                    color = colors.tinta,
+                    maxLines = 1
+                )
+                Text(
+                    if (w.paused) tr(lang, "Pausa", "Paused") else "$period · ${w.speedMultiplier}×",
+                    style = MilTheme.mono(sizeSp = 10f),
+                    color = colors.tintaSecundaria,
+                    maxLines = 1
                 )
             }
+        }
+        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
             Text(
-                text = if (compact) "D${w.day}" else "D${w.day} · ${tr(lang, w.season.namePt, w.season.nameEn).take(5)}",
-                style = MilTheme.mono(sizeSp = 11f, bold = true),
-                color = c.tinta,
-                maxLines = 1
+                "${tr(lang, "Dia", "Day")} ${w.day} · ${tr(lang, w.season.namePt, w.season.nameEn)}",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.tintaSecundaria
             )
-            TextButton(
-                onClick = onStepDay,
-                contentPadding = PaddingValues(horizontal = 5.dp),
-                modifier = Modifier.widthIn(min = 38.dp).testTag("time_step_day")
-            ) {
-                Text("+1d", style = MilTheme.mono(sizeSp = 11f, bold = true), color = c.acao)
+            DropdownMenuItem(
+                text = { Text(if (w.paused) tr(lang, "Continuar", "Resume") else tr(lang, "Pausar", "Pause")) },
+                onClick = { menuOpen = false; onTogglePause() },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("time_pause_button")
+            )
+            for (speed in SolarClock.speeds) {
+                DropdownMenuItem(
+                    text = { Text("${speed}×", style = MilTheme.mono(bold = !w.paused && w.speedMultiplier == speed)) },
+                    onClick = { menuOpen = false; onSelectSpeed(speed) },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("time_speed_$speed")
+                )
             }
-            TextButton(
-                onClick = onCycleSpeed,
-                contentPadding = PaddingValues(horizontal = 5.dp),
-                modifier = Modifier.widthIn(min = 34.dp).testTag("time_speed_button")
-            ) {
-                Text("${w.speedMultiplier}×", style = MilTheme.mono(sizeSp = 11.5f, bold = true), color = c.ouro)
-            }
+            DropdownMenuItem(
+                text = { Text(tr(lang, "+1 dia", "+1 day")) },
+                onClick = { menuOpen = false; onStepDay() },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("time_step_day")
+            )
         }
     }
 }
@@ -518,6 +561,7 @@ private fun ScaleInstrumentPill(
     expanded: Boolean,
     onOpen: () -> Unit,
     onDismiss: () -> Unit,
+    onStepZoom: (Float) -> Unit,
     onSelect: (CameraScale) -> Unit
 ) {
     val c = MilTheme.colors
@@ -553,6 +597,31 @@ private fun ScaleInstrumentPill(
             onDismissRequest = onDismiss,
             containerColor = c.superficie
         ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = { onStepZoom(0.74f) },
+                    modifier = Modifier.heightIn(min = 44.dp).testTag("zoom_out_button"),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                ) {
+                    Icon(Icons.Rounded.ZoomOut, contentDescription = null, tint = c.acao, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(tr(lang, "Retrair", "Zoom out"), style = MaterialTheme.typography.labelMedium, color = c.tinta)
+                }
+                OutlinedButton(
+                    onClick = { onStepZoom(1.35f) },
+                    modifier = Modifier.heightIn(min = 44.dp).testTag("zoom_in_button"),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                ) {
+                    Icon(Icons.Rounded.ZoomIn, contentDescription = null, tint = c.acao, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(tr(lang, "Zoom +", "Zoom in"), style = MaterialTheme.typography.labelMedium, color = c.tinta)
+                }
+            }
+            HorizontalDivider(color = c.linha, modifier = Modifier.padding(vertical = 2.dp))
             CameraScale.entries.forEach { sc ->
                 DropdownMenuItem(
                     text = {
@@ -593,7 +662,9 @@ private fun AtlasViewPopoverButton(
     val c = MilTheme.colors
     val lang = LocalAppLanguage.current
     val lensActive = state.activeLens != DataLens.NORMAL
-    val hasFav = state.world.livingResidents().any { it.favorited }
+    val hasFav = state.world.livingResidents().any { it.favorited } ||
+        state.world.neighbors.any { city -> city.residents.any { it.isAlive && it.favorited } } ||
+        state.world.nomads.any { band -> band.residents.any { it.isAlive && it.favorited } }
 
     Box {
         Surface(
@@ -684,7 +755,7 @@ private fun AtlasViewPopoverButton(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
             )
-            DataLens.entries.forEach { lens ->
+            strategicLenses.forEach { lens ->
                 val isSelected = state.activeLens == lens
                 DropdownMenuItem(
                     text = {
@@ -718,6 +789,11 @@ private fun AtlasViewPopoverButton(
         }
     }
 }
+
+private val strategicLenses = listOf(
+    DataLens.NORMAL, DataLens.BORDERS_ROUTES, DataLens.WEALTH_TAX, DataLens.POPULATION, DataLens.CLIMATE, DataLens.ECOLOGY,
+    DataLens.FOOD_WATER, DataLens.HAPPINESS, DataLens.SERVICES, DataLens.HAZARD_RISK
+)
 
 @Composable
 private fun HudSquareMedallion(
@@ -1036,7 +1112,7 @@ fun LandscapeNavRail(
         shadowElevation = 7.dp,
         modifier = modifier
             .navigationBarsPadding()
-            .padding(start = 8.dp, top = 54.dp, bottom = 8.dp)
+            .padding(bottom = 8.dp)
             .width(62.dp)
             .testTag("landscape_nav_rail")
     ) {

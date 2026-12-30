@@ -2,8 +2,9 @@ package com.milmargens.sim
 
 import kotlinx.serialization.Serializable
 
-const val WORLD_SIZE = 96
-const val SAVE_SCHEMA_VERSION = 3
+const val CLASSIC_GRID_SIZE = 96
+const val LARGE_GRID_SIZE = 128
+const val SAVE_SCHEMA_VERSION = 4
 
 @Serializable
 enum class GameMode {
@@ -24,7 +25,8 @@ enum class GeoFormat(val titlePt: String, val titleEn: String, val descPt: Strin
 enum class WorldStartType(val titlePt: String, val titleEn: String) {
     CONTESTED_BASIN("Bacia Viva (3 Reinos)", "Living Basin (3 Kingdoms)"),
     FIRST_VILLAGE("Primeira Vila", "First Village"),
-    VIRGIN_LAND("Terra Virgem", "Virgin Land")
+    VIRGIN_LAND("Terra Virgem", "Virgin Land"),
+    SPONTANEOUS("Mundo Autônomo", "Autonomous World")
 }
 
 @Serializable
@@ -68,7 +70,7 @@ enum class LightMode(val namePt: String, val nameEn: String) {
 
 @Serializable
 enum class CameraScale(val namePt: String, val nameEn: String, val zoom: Float) {
-    ATLAS("Mundo", "World", 0.48f),
+    ATLAS("Mundo", "World", 0.38f),
     CITY("Reino", "Kingdom", 1.25f),
     STREET("Cidade", "City", 2.25f),
     PERSON("Rua", "Street", 3.4f)
@@ -76,13 +78,16 @@ enum class CameraScale(val namePt: String, val nameEn: String, val zoom: Float) 
 
 @Serializable
 enum class DataLens(val namePt: String, val nameEn: String, val legendPt: String, val legendEn: String) {
-    NORMAL("Normal", "Normal", "Mapa natural com fronteiras", "Natural map with borders"),
-    WEALTH_TAX("Riqueza & $", "Wealth & Tax", "Ouro: Sobrados · Verde: Prosperidade", "Gold: Estates · Green: Wealth"),
+    NORMAL("Natural", "Natural", "Biomas, relevo e clima", "Biomes, relief and weather"),
+    WEALTH_TAX("Economia e comércio", "Economy and trade", "Ouro: patrimônio · Hachuras: falta · Pulsos: cargas", "Gold: assets · Hatching: shortage · Pulses: shipments"),
     FOOD_WATER("Comida & Água", "Food & Water", "Verde: Fértil · Coral: Seca/Cheia", "Green: Fertile · Coral: Drought/Flood"),
     HAPPINESS("Humor & Lealdade", "Mood & Trust", "Esmeralda: Feliz · Âmbar: Tensão", "Emerald: Happy · Amber: Tension"),
     SERVICES("Serviços", "Services", "Azul: Cobertura de poço, escola e clínica", "Blue: Well, school & clinic reach"),
-    BORDERS_ROUTES("Reinos & Rotas", "Kingdoms & Trade", "Territórios, alianças e comércio", "Territories, alliances & trade"),
-    HAZARD_RISK("Risco Cheia/Fogo", "Flood/Fire Risk", "Azul: Cheia · Laranja: Incêndio", "Blue: Flood · Orange: Fire")
+    BORDERS_ROUTES("Política e cultura", "Politics and culture", "Cores por cultura · capitais, vassalos e rebeldes", "Culture colors · capitals, vassals and rebels"),
+    HAZARD_RISK("Risco Cheia/Fogo", "Flood/Fire Risk", "Azul: Cheia · Laranja: Incêndio", "Blue: Flood · Orange: Fire"),
+    POPULATION("População", "Population", "Claros: densidade · Anéis: nascimentos · Pontos: migração", "Lighter: density · Rings: births · Dots: migration"),
+    CLIMATE("Clima e temperatura", "Climate and temperature", "Azul: −10 °C · Âmbar: 45 °C · Hachuras: frentes úmidas e secas", "Blue: −10 °C · Amber: 45 °C · Hatching: wet and dry fronts"),
+    ECOLOGY("Ecologia e riscos", "Ecology and risk", "Azul: menor risco · Laranja: erosão, poluição ou desastre", "Blue: lower risk · Orange: erosion, pollution or disaster")
 }
 
 @Serializable
@@ -212,6 +217,7 @@ enum class PowerTool(
     LIGHTNING(PowerCategory.CLIMATE, "Raio Certeiro", "Lightning", "Clarão que incendeia a mata", "Bolt igniting dry timber", true, true),
     FROST(PowerCategory.CLIMATE, "Geada", "Frost", "Congela a região tocada", "Freezes touched region", true, true),
     EARTHQUAKE(PowerCategory.CLIMATE, "Tremor", "Earthquake", "Ergue serras e expõe minério", "Cracks ridges & exposes ore", true, true),
+    VOLCANIC_ERUPTION(PowerCategory.CLIMATE, "Erupção Vulcânica", "Volcanic Eruption", "Abre um vulcão, libera lava e resfria a bacia", "Opens a volcano, releases lava and cools the basin", true, true),
     ORE_METEORITE(PowerCategory.CLIMATE, "Meteorito", "Ore Meteorite", "Cratera ardente cheia de cobre!", "Blazing crater rich in copper!", true, true),
 
     // 4. Kingdoms & People (WorldBox style!)
@@ -427,7 +433,24 @@ data class Resident(
     val targetY: Float = 44f,
     val bonds: List<SocialBond> = emptyList(),
     val memoriesPt: List<String> = emptyList(),
-    val memoriesEn: List<String> = emptyList()
+    val memoriesEn: List<String> = emptyList(),
+    val social: Int = 75,
+    val emotion: ResidentEmotion = ResidentEmotion.CONTENT,
+    val skills: Map<Vocation, Int> = emptyMap(),
+    val lifeGoal: LifeGoal? = null,
+    val episodicMemories: List<EpisodicMemory> = emptyList(),
+    val personalCoins: Int = 0,
+    val dailyWage: Int = 0,
+    val criminalRecord: Int = 0,
+    val settledOffenses: Int = 0,
+    val workTicksToday: Int = 0,
+    val action: AgentAction = AgentAction.IDLE,
+    val actionTargetId: Int? = null,
+    val lastActionMinute: Int = -1,
+    val facingYaw: Float = 0f,
+    val appearanceSeed: Int = id,
+    val previousX: Float = worldX,
+    val previousY: Float = worldY
 ) {
     fun masteryRankPt(): String = when {
         intelligence >= 82 || inventionsCount >= 1 -> "Gênio"
@@ -496,7 +519,11 @@ data class NeighborCity(
     val personality: String = "mercantile", // "peaceful", "mercantile", "expansionist"
     val bannerColorHex: Long = 0xFFD97706L,
     val specialtyPt: String = "Pedra & Cobre",
-    val specialtyEn: String = "Stone & Copper"
+    val specialtyEn: String = "Stone & Copper",
+    val profile: CivilizationProfile = CivilizationProfile(),
+    val households: List<Household> = emptyList(),
+    val residents: List<Resident> = emptyList(),
+    val administration: CityAdministration = CityAdministration()
 )
 
 @Serializable
@@ -531,8 +558,8 @@ data class ChronicleEntry(
     val category: String,
     val textPt: String,
     val textEn: String,
-    val focusX: Int = WORLD_SIZE / 2,
-    val focusY: Int = WORLD_SIZE / 2
+    val focusX: Int = CLASSIC_GRID_SIZE / 2,
+    val focusY: Int = CLASSIC_GRID_SIZE / 2
 )
 
 @Serializable
@@ -686,12 +713,14 @@ data class WorldSnapshot(
     val era: Int = 1,
     val paused: Boolean = false,
     val speedMultiplier: Int = 1,
+    val gridSize: Int = CLASSIC_GRID_SIZE,
+    val solarMillis: Int = turnPhase.ordinal * SolarClock.MILLIS_PER_QUARTER,
 
-    // Version counter incremented ONLY when terrain/biome/weather tiles change -> GL chunk rebuild!
+    // Incremented when terrain/biome/weather tiles change.
     val terrainRevision: Int = 1,
     val playerTerritoryRadius: Int = 13,
 
-    // Primitive IntArrays for blazing 96x96 (9,216-cell) performance and zero boxing GC!
+    // Grid arrays are immutable once published and use gridSize as their row stride.
     val elevation: IntArray,
     val biomeIds: IntArray,
     val moisture: IntArray,
@@ -739,8 +768,8 @@ data class WorldSnapshot(
     val history: List<SeasonHistoryPoint> = emptyList(),
 
     // Entities
-    val plazaX: Int = WORLD_SIZE / 2,
-    val plazaY: Int = WORLD_SIZE / 2,
+    val plazaX: Int = gridSize / 2,
+    val plazaY: Int = gridSize / 2,
     val households: List<Household> = emptyList(),
     val residents: List<Resident> = emptyList(),
     val structures: List<Structure> = emptyList(),
@@ -753,11 +782,40 @@ data class WorldSnapshot(
     val powersUsedCount: Int = 0,
     val buildingsPlacedCount: Int = 0,
     val taxAdjustedOnce: Boolean = false,
-    val nextEntityId: Int = 200
+    val nextEntityId: Int = 200,
+    val profile: CivilizationProfile = CivilizationProfile(),
+    val isSpontaneous: Boolean = false,
+    val isObserving: Boolean = false,
+    val nomads: List<NomadBand> = emptyList(),
+    val faunaGroups: List<FaunaGroup> = emptyList(),
+    val forestDensity: IntArray = IntArray(0),
+    val soilErosion: IntArray = IntArray(0),
+    val airPollution: IntArray = IntArray(0),
+    val waterPollution: IntArray = IntArray(0),
+    val lava: IntArray = IntArray(0),
+    val basalt: IntArray = IntArray(0),
+    val volcanoSites: List<VolcanoSite> = emptyList(),
+    val ashUntilDay: Int = 0,
+    val weather: WeatherFront = WeatherFront(),
+    val caravans: List<TradeCaravan> = emptyList()
 ) {
-    fun idx(x: Int, y: Int): Int = y * WORLD_SIZE + x
-    fun inBounds(x: Int, y: Int): Boolean = x in 0 until WORLD_SIZE && y in 0 until WORLD_SIZE
+    val timeOfDay: Float get() = solarMillis.toFloat() / SolarClock.MILLIS_PER_DAY
+    fun idx(x: Int, y: Int): Int = y * gridSize + x
+    fun inBounds(x: Int, y: Int): Boolean = x in 0 until gridSize && y in 0 until gridSize
     fun livingResidents(): List<Resident> = residents.filter { it.isAlive }
+    fun totalLivingPopulation(): Int =
+        livingResidents().size +
+            (if (isObserving || residents.isEmpty()) {
+                neighbors.sumOf { city -> if (city.residents.isNotEmpty()) city.residents.count { it.isAlive } else city.population } +
+                    nomads.sumOf { band -> band.residents.count { it.isAlive } }
+            } else 0)
+
+    fun displayTitle(atlasLabel: String = "Atlas"): String =
+        if (isObserving && residents.isEmpty()) atlasLabel else cityName
+
+    fun residentWithId(id: Int): Resident? = residents.firstOrNull { it.id == id }
+        ?: neighbors.firstNotNullOfOrNull { city -> city.residents.firstOrNull { it.id == id } }
+        ?: nomads.firstNotNullOfOrNull { band -> band.residents.firstOrNull { it.id == id } }
     fun hasInvention(id: String): Boolean = inventions.any { it.inventionId == id }
     fun avgMood(): Int {
         val living = livingResidents()

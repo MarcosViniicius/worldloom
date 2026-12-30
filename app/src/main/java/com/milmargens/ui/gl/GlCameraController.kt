@@ -1,7 +1,7 @@
 package com.milmargens.ui.gl
 
 import android.opengl.Matrix
-import com.milmargens.sim.WORLD_SIZE
+import com.milmargens.sim.LARGE_GRID_SIZE
 import com.milmargens.sim.WorldSnapshot
 import kotlin.math.*
 
@@ -22,8 +22,8 @@ internal class GlCameraController {
 
     @Volatile var viewportW: Int = 1
     @Volatile var viewportH: Int = 1
-    @Volatile var targetX: Float = WORLD_SIZE * 0.5f
-    @Volatile var targetZ: Float = WORLD_SIZE * 0.5f
+    @Volatile var targetX: Float = LARGE_GRID_SIZE * 0.5f
+    @Volatile var targetZ: Float = LARGE_GRID_SIZE * 0.5f
     @Volatile var zoom: Float = 1.25f
     @Volatile var yawDeg: Float = 45f
     @Volatile var camPosX: Float = 48f
@@ -48,20 +48,20 @@ internal class GlCameraController {
     fun updateMatrices(cx: Float, cz: Float, zVal: Float, yaw: Float, w: Int, h: Int) {
         viewportW = w.coerceAtLeast(1)
         viewportH = h.coerceAtLeast(1)
-        targetX = cx.coerceIn(0f, WORLD_SIZE.toFloat())
-        targetZ = cz.coerceIn(0f, WORLD_SIZE.toFloat())
-        zoom = zVal.coerceIn(0.45f, 4.2f)
+        targetX = cx
+        targetZ = cz
+        zoom = zVal.coerceIn(0.28f, 4.5f)
         yawDeg = yaw
 
         val aspect = viewportW.toFloat() / viewportH.toFloat()
         val fovY = if (aspect > 1.2f) 40f else 46f
-        Matrix.perspectiveM(projMatrix, 0, fovY, aspect, 1.5f, 460f)
+        Matrix.perspectiveM(projMatrix, 0, fovY, aspect, 1.5f, 560f)
 
         // Smooth camera distance & pitch from Atlas (orbital) to Person (street)
-        val tZoom = ((zoom - 0.45f) / (4.2f - 0.45f)).coerceIn(0f, 1f)
+        val tZoom = ((zoom - 0.28f) / (4.5f - 0.28f)).coerceIn(0f, 1f)
         val dist = 62f / zoom.pow(0.88f)
-        val pitchDeg = 63f - tZoom * 37f // 63° orbital -> 26° street!
-        planetRadius = 108f + zoom * 78f  // Dramatic round planet zoomed out -> gentle horizon zoomed in!
+        val pitchDeg = 64f - tZoom * 38f // 64° orbital -> 26° street!
+        planetRadius = 104f + zoom * 78f  // Dramatic round planet zoomed out -> gentle horizon zoomed in!
 
         val pitchRad = Math.toRadians(pitchDeg.toDouble()).toFloat()
         val yawRad = Math.toRadians(yawDeg.toDouble()).toFloat()
@@ -117,6 +117,25 @@ internal class GlCameraController {
         return sx to sy
     }
 
+    fun bannerAt(world: WorldSnapshot, sx: Float, sy: Float): Int? {
+        var best: Int? = null
+        var closest = Float.MAX_VALUE
+        val centerOffset = if (zoom < 0.78f) 31f else 47f
+        fun check(id: Int, x: Int, y: Int) {
+            val height = sampleTerrainHeight(world, x.toFloat(), y.toFloat()) + 2.1f
+            val anchor = projectToScreen(x.toFloat(), height, y.toFloat()) ?: return
+            val dx = abs(anchor.first - sx)
+            val dy = abs(anchor.second - centerOffset - sy)
+            if (dx <= 75f && dy <= 28f && dx + dy < closest) {
+                best = id
+                closest = dx + dy
+            }
+        }
+        if (!world.isSpontaneous || world.residents.isNotEmpty()) check(0, world.plazaX, world.plazaY)
+        for (city in world.neighbors) check(city.id, city.x, city.y)
+        return best
+    }
+
     /**
      * Exact 3D curved-terrain ray-marcher: unprojects screen touch (sx, sy) into a 3D world ray
      * and intersects the exact heightmap + spherical planet curvature with binary refinement!
@@ -130,7 +149,7 @@ internal class GlCameraController {
         Matrix.multiplyMV(nearWorld, 0, invVpMatrix, 0, floatArrayOf(ndcX, ndcY, -1f, 1f), 0)
         Matrix.multiplyMV(farWorld, 0, invVpMatrix, 0, floatArrayOf(ndcX, ndcY, 1f, 1f), 0)
         if (abs(nearWorld[3]) < 1e-5f || abs(farWorld[3]) < 1e-5f) {
-            return targetX.roundToInt().coerceIn(0, WORLD_SIZE - 1) to targetZ.roundToInt().coerceIn(0, WORLD_SIZE - 1)
+            return targetX.roundToInt().coerceIn(0, world.gridSize - 1) to targetZ.roundToInt().coerceIn(0, world.gridSize - 1)
         }
 
         val ox = nearWorld[0] / nearWorld[3]
@@ -147,7 +166,7 @@ internal class GlCameraController {
         var hitX = targetX
         var hitZ = targetZ
         var found = false
-        val maxT = 260f
+        val maxT = 380f
         val step = 1.6f
         var t = 2f
         while (t <= maxT) {
@@ -185,6 +204,6 @@ internal class GlCameraController {
             }
         }
 
-        return hitX.roundToInt().coerceIn(0, WORLD_SIZE - 1) to hitZ.roundToInt().coerceIn(0, WORLD_SIZE - 1)
+        return hitX.roundToInt().coerceIn(0, world.gridSize - 1) to hitZ.roundToInt().coerceIn(0, world.gridSize - 1)
     }
 }

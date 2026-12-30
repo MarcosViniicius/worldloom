@@ -1,10 +1,20 @@
-# Progresso Real e Histórico — Mil Margens (`v2.2.0`)
+# Progresso Real e Histórico — Mil Margens
 
-Este arquivo registra o estado **100% factual** da base de código atual (`app/`, 30 arquivos Kotlin, ~15.636 linhas).
+Este arquivo registra a evolução da aplicação Android em `app/`.
+
+## Mil Margens 3.0.0 · versionCode 14
+
+- Mapas novos de 128×128, escala Clássica de 96×96 e carregamento de snapshots anteriores à versão 4. As cinco Histórias mantêm o terreno de 96×96.
+- Relógio solar de 900 segundos a 1×, com velocidades até 16× e salto de um dia. A simulação usa intervalos de 15 minutos do mundo e os quatro marcos civis de 06h, 12h, 18h e 00h.
+- Mundo Autônomo com famílias nômades, fundação de aldeias, estilos culturais, governos, sucessões, rebeliões e administração de cidades pelo jogador.
+- Necessidades, decisões por utilidade, memórias, aprendizado e vínculos individuais, com recuperação natural de saúde durante o repouso e partículas 3D contextuais (sono, inspiração, socialização e conflito) no nível da rua. Carteiras, consumo cotidiano e salários formam um circuito monetário fechado, com histórico de preços, desigualdade (Gini) e rotas físicas de caravanas e frotas multi-cais.
+- Florestas, rebanhos, poluição, frentes de clima, cones vulcânicos 3D com fumarolas, lava e solo basáltico. A chuva escoa das encostas para a várzea, a erosão afeta a colheita e o fogo se propaga por vegetação seca. A biomassa limita a produção de madeira, peixe e gado. O terreno usa setores de 32 células com atualização seletiva na GPU.
+- Inspetores universais do Atlas para moradores, famílias, cidades (com estoques e série histórica), grupos de fauna, câmaras vulcânicas e transportes, além de visualização global unificada para o Mundo Autônomo na Home, Pausa, Crônica e Árvore de Linhagens. Lentes de clima, população e ecologia, rotação com dois dedos e acompanhamento de moradores e transportes.
+- A suíte JVM cobre a compatibilidade de mapas (96×96 legado e 128×128), o relógio determinístico, a fundação autônoma, a troca de cidade, a conservação no livro-caixa, a entrega de cargas por terra e água, a sustentabilidade demográfica e comercial de longo prazo, o atlas econômico, a ecologia acoplada à produção e o desfecho de F01 com as 72 porções entregues.
 
 ---
 
-## Resumo do Estado Atual (`v2.2.0` · `versionCode = 13`)
+## Base histórica (`v2.2.0` · `versionCode = 13`)
 
 - **Aplicação ativa:** 100% nativa Android (**Kotlin + Jetpack Compose + OpenGL ES 3.0**).
 - **Código legado removido:** O projeto Godot antigo (`game/`, `.github/workflows/godot.yml`), o renderizador isométrico 2D antigo (`ui/diorama/`), fontes antigas (`source_sans_3.ttf`, `source_serif_4.ttf`), imagem hero estática (`img_hero_diorama_*.jpg`) e dependência não usada (`coil-compose`) foram **totalmente removidos**.
@@ -46,6 +56,6 @@ Este arquivo registra o estado **100% factual** da base de código atual (`app/`
 
 ## Lacunas Conhecidas / Backlog para Futuros Desenvolvedores
 
-1. **Testes automatizados JVM / Robolectric:** A pasta `app/src/test/` ainda não possui testes unitários Kotlin para `WorldSimulation`, `SocietyAndRivalsEngine` e `WorldStorage`. Recomenda-se adicionar testes JUnit para `F01`, conservação de moedas e serialização GZIP.
+1. **Persistência Android:** A validação JVM cobre a desserialização de snapshots antigos. O fallback de arquivo GZIP e o índice SQLite dependem de testes com o runtime Android.
 2. **Assinatura de Produção (Google Play):** O `buildType.release` atual utiliza `debugConfig` para facilitar testes locais e instalação direta; antes de publicar na Play Store, configurar keystore de produção externa via Secrets/CI.
 3. **Validação manual com TalkBack e teste térmico prolongado (30 min)** em aparelhos Android intermediários físicos.

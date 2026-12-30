@@ -27,7 +27,10 @@ data class TerrainGenParams(
     val waterCoverage: Float = 0.36f,
     val relief: Float = 0.55f,
     val climateMoisture: Float = 0.58f,
-    val mineralRichness: Float = 0.60f
+    val mineralRichness: Float = 0.60f,
+    val gridSize: Int = LARGE_GRID_SIZE,
+    val volcanicChain: Boolean = false,
+    val faunaDensity: Float = 1f
 )
 
 data class GeneratedTerrain(
@@ -72,7 +75,8 @@ object TerrainGenerator {
     }
 
     fun generate(params: TerrainGenParams): GeneratedTerrain {
-        val n = WORLD_SIZE
+        val n = params.gridSize
+        require(n == CLASSIC_GRID_SIZE || n == LARGE_GRID_SIZE)
         val total = n * n
         val elev = IntArray(total)
         val biomes = IntArray(total)
@@ -199,9 +203,9 @@ object TerrainGenerator {
             }
         }
 
-        val plaza = findBestCitySite(elev, biomes, (n * 0.34f).toInt(), (n * 0.38f).toInt(), emptyList())
-        val n1 = findBestCitySite(elev, biomes, (n * 0.68f).toInt(), (n * 0.34f).toInt(), listOf(plaza))
-        val n2 = findBestCitySite(elev, biomes, (n * 0.52f).toInt(), (n * 0.70f).toInt(), listOf(plaza, n1))
+        val plaza = findBestCitySite(n, elev, biomes, (n * 0.34f).toInt(), (n * 0.38f).toInt(), emptyList())
+        val n1 = findBestCitySite(n, elev, biomes, (n * 0.68f).toInt(), (n * 0.34f).toInt(), listOf(plaza))
+        val n2 = findBestCitySite(n, elev, biomes, (n * 0.52f).toInt(), (n * 0.70f).toInt(), listOf(plaza, n1))
 
         return GeneratedTerrain(
             elevation = elev,
@@ -216,7 +220,7 @@ object TerrainGenerator {
     }
 
     fun generateCanonicalF01(): GeneratedTerrain {
-        val n = WORLD_SIZE
+        val n = CLASSIC_GRID_SIZE
         val total = n * n
         val elev = IntArray(total) { 2 }
         val biomes = IntArray(total) { Biome.MEADOW.id }
@@ -270,13 +274,13 @@ object TerrainGenerator {
     }
 
     private fun findBestCitySite(
+        n: Int,
         elev: IntArray,
         biomes: IntArray,
         prefX: Int,
         prefY: Int,
         avoid: List<Pair<Int, Int>>
     ): Pair<Int, Int> {
-        val n = WORLD_SIZE
         var bestX = prefX.coerceIn(10, n - 11)
         var bestY = prefY.coerceIn(10, n - 11)
         var bestScore = Int.MIN_VALUE

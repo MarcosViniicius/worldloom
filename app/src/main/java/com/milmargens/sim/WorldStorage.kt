@@ -179,11 +179,12 @@ class WorldStorage(context: Context) {
         }
     }
 
+    @Synchronized
     fun saveWorld(snapshot: WorldSnapshot) {
         val gzFile = File(worldsDir, "${snapshot.worldId}.json.gz")
         val backupFile = File(worldsDir, "${snapshot.worldId}.bak.gz")
         val payload = json.encodeToString(snapshot)
-        writeGzipAtomically(gzFile, backupFile, payload)
+        if (!writeGzipAtomically(gzFile, backupFile, payload)) return
 
         // Remove legacy uncompressed file if present to save disk space
         val legacyFile = File(worldsDir, "${snapshot.worldId}.json")
@@ -197,14 +198,9 @@ class WorldStorage(context: Context) {
         val bakFile = File(worldsDir, "$worldId.bak.gz")
         val legacyFile = File(worldsDir, "$worldId.json")
 
-        val decoded = readGzipSnapshot(gzFile)
+        return readGzipSnapshot(gzFile)
             ?: readGzipSnapshot(bakFile)
             ?: readPlainSnapshot(legacyFile)
-            ?: return null
-
-        // Non-destructive protection against future schema versions
-        if (decoded.schemaVersion > SAVE_SCHEMA_VERSION) return null
-        return decoded
     }
 
     fun listSavedWorlds(): List<SavedWorldSummary> {
@@ -240,29 +236,29 @@ class WorldStorage(context: Context) {
             list
         }.getOrDefault(emptyList())
 
-        if (indexed.isNotEmpty()) return indexed
-
-        // Fallback scan & re-index if DB was empty
-        val files = worldsDir.listFiles { f -> f.name.endsWith(".json.gz") || f.extension == "json" } ?: return emptyList()
-        val rebuilt = files.mapNotNull { file ->
-            val wid = file.name.removeSuffix(".json.gz").removeSuffix(".json")
+        val known = indexed.mapTo(HashSet()) { it.worldId }
+        val files = worldsDir.listFiles { file -> file.name.endsWith(".json.gz") || file.name.endsWith(".bak.gz") ||
+            file.extension == "json" } ?: return indexed
+        val rebuilt = files.sortedByDescending { it.lastModified() }.mapNotNull { file ->
+            val wid = file.name.removeSuffix(".json.gz").removeSuffix(".bak.gz").removeSuffix(".json")
+            if (!known.add(wid)) return@mapNotNull null
             val w = loadWorld(wid) ?: return@mapNotNull null
             upsertWorldIndex(w, file.lastModified())
             SavedWorldSummary(
                 worldId = w.worldId,
                 worldName = w.worldName,
-                cityName = w.cityName,
+                cityName = w.displayTitle("Atlas"),
                 mode = w.mode,
                 geoFormat = w.geoFormat,
                 era = w.era,
                 day = w.day,
-                population = w.livingResidents().size,
-                treasury = w.treasury,
+                population = w.totalLivingPopulation(),
+                treasury = if (w.isObserving && w.residents.isEmpty()) w.neighbors.sumOf { it.treasury } else w.treasury,
                 savedAtMs = file.lastModified(),
                 parentWorldId = w.parentWorldId
             )
-        }.sortedByDescending { it.savedAtMs }
-        return rebuilt
+        }
+        return (indexed + rebuilt).sortedByDescending { it.savedAtMs }
     }
 
     fun deleteWorld(worldId: String) {
@@ -277,8 +273,7 @@ class WorldStorage(context: Context) {
     fun exportWorldJson(snapshot: WorldSnapshot): String = json.encodeToString(snapshot)
 
     fun importWorldJson(raw: String): WorldSnapshot? = runCatching {
-        val decoded = json.decodeFromString<WorldSnapshot>(raw)
-        if (decoded.schemaVersion > SAVE_SCHEMA_VERSION) null else decoded
+        decodeWorld(raw)
     }.getOrNull()
 
     private fun upsertWorldIndex(w: WorldSnapshot, savedAtMs: Long) {
@@ -286,13 +281,13 @@ class WorldStorage(context: Context) {
             val cv = ContentValues().apply {
                 put("world_id", w.worldId)
                 put("world_name", w.worldName)
-                put("city_name", w.cityName)
+                put("city_name", w.displayTitle("Atlas"))
                 put("mode", w.mode.name)
                 put("geo_format", w.geoFormat.name)
                 put("era", w.era)
                 put("day", w.day)
-                put("population", w.livingResidents().size)
-                put("treasury", w.treasury)
+                put("population", w.totalLivingPopulation())
+                put("treasury", if (w.isObserving && w.residents.isEmpty()) w.neighbors.sumOf { it.treasury } else w.treasury)
                 put("saved_at_ms", savedAtMs)
                 put("parent_world_id", w.parentWorldId)
             }
@@ -304,7 +299,7 @@ class WorldStorage(context: Context) {
         if (!file.exists()) return null
         return runCatching {
             GZIPInputStream(BufferedInputStream(FileInputStream(file))).bufferedReader(Charsets.UTF_8).use { reader ->
-                json.decodeFromString<WorldSnapshot>(reader.readText())
+                decodeWorld(reader.readText())
             }
         }.getOrNull()
     }
@@ -312,23 +307,58 @@ class WorldStorage(context: Context) {
     private fun readPlainSnapshot(file: File): WorldSnapshot? {
         if (!file.exists()) return null
         return runCatching {
-            json.decodeFromString<WorldSnapshot>(file.readText())
+            decodeWorld(file.readText())
         }.getOrNull()
     }
 
-    private fun writeGzipAtomically(target: File, backup: File, content: String) {
+    private fun decodeWorld(raw: String): WorldSnapshot? {
+        val snapshot = json.decodeFromString<WorldSnapshot>(raw)
+        if (snapshot.schemaVersion > SAVE_SCHEMA_VERSION ||
+            !snapshot.worldId.matches(Regex("[A-Za-z0-9_-]{1,64}")) ||
+            snapshot.gridSize !in listOf(CLASSIC_GRID_SIZE, LARGE_GRID_SIZE)) return null
+        val cells = snapshot.gridSize * snapshot.gridSize
+        val required = listOf(snapshot.elevation, snapshot.biomeIds, snapshot.moisture, snapshot.oreRichness,
+            snapshot.fireTimer, snapshot.floodTimer, snapshot.frostTimer, snapshot.faunaKind)
+        val optional = listOf(snapshot.forestDensity, snapshot.soilErosion, snapshot.airPollution,
+            snapshot.waterPollution, snapshot.lava, snapshot.basalt)
+        if (required.any { it.size != cells } || optional.any { it.isNotEmpty() && it.size != cells }) return null
+        if (!snapshot.inBounds(snapshot.plazaX, snapshot.plazaY) ||
+            snapshot.structures.any { !snapshot.inBounds(it.x, it.y) } ||
+            snapshot.volcanoSites.any { !snapshot.inBounds(it.x, it.y) } ||
+            snapshot.caravans.any { route -> route.route.any { it !in 0 until cells } }) return null
+        val hourStart = snapshot.turnPhase.ordinal * SolarClock.MILLIS_PER_QUARTER
+        val solarMillis = snapshot.solarMillis.coerceIn(hourStart, hourStart + SolarClock.MILLIS_PER_QUARTER - 1)
+        var upgraded = snapshot.copy(
+            schemaVersion = SAVE_SCHEMA_VERSION,
+            solarMillis = solarMillis,
+            speedMultiplier = snapshot.speedMultiplier.takeIf { it in SolarClock.speeds } ?: 1
+        )
+        if (upgraded.mode != GameMode.STORY) {
+            if (upgraded.neighbors.any { it.residents.isEmpty() && it.population > 0 }) {
+                upgraded = CivilizationEngine.initializeUnpopulated(upgraded)
+            }
+            if (upgraded.forestDensity.isEmpty() && upgraded.faunaGroups.isEmpty()) {
+                upgraded = EcosystemEngine.populate(upgraded, false, 1f)
+            }
+        }
+        return upgraded
+    }
+
+    private fun writeGzipAtomically(target: File, backup: File, content: String): Boolean =
         runCatching {
             val tmp = File(target.parentFile, "${target.name}.tmp")
             GZIPOutputStream(BufferedOutputStream(FileOutputStream(tmp))).bufferedWriter(Charsets.UTF_8).use { writer ->
                 writer.write(content)
             }
             if (target.exists()) {
-                if (backup.exists()) backup.delete()
-                target.renameTo(backup)
+                if (backup.exists() && !backup.delete()) return false
+                if (!target.renameTo(backup)) return false
             }
-            tmp.renameTo(target)
-        }
-    }
+            if (tmp.renameTo(target)) true else {
+                if (backup.exists() && !target.exists()) backup.renameTo(target)
+                false
+            }
+        }.getOrDefault(false)
 
     private fun writeTextAtomically(target: File, content: String) {
         runCatching {

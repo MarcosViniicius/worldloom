@@ -249,10 +249,30 @@ fun ChronicleSheet(
     val lang = LocalAppLanguage.current
     var tab by remember { mutableIntStateOf(0) } // 0=Crônica, 1=Povo, 2=Invenções
 
-    val tabItems = remember(lang, world.chronicle.size, world.residents.size, world.inventions.size) {
+    val showGlobalPeople = world.isObserving || world.residents.isEmpty()
+    val visiblePeople = remember(world.residents, world.neighbors, world.nomads, showGlobalPeople) {
+        if (!showGlobalPeople) world.livingResidents()
+        else buildList {
+            addAll(world.livingResidents())
+            for (city in world.neighbors) addAll(city.residents.filter { it.isAlive })
+            for (band in world.nomads) addAll(band.residents.filter { it.isAlive })
+        }
+    }
+    val homeOriginByHousehold = remember(world.households, world.neighbors, world.nomads, lang, showGlobalPeople) {
+        buildMap {
+            for (h in world.households) put(h.id, h.name)
+            if (showGlobalPeople) {
+                for (city in world.neighbors) for (h in city.households) put(h.id, "${h.name} · ${city.name}")
+                val nomadLabel = tr(lang, "Nômade", "Nomad")
+                for (band in world.nomads) for (h in band.households) put(h.id, "${h.name} · $nomadLabel")
+            }
+        }
+    }
+
+    val tabItems = remember(lang, world.chronicle.size, visiblePeople.size, world.inventions.size) {
         listOf(
             AtlasSegmentItem(0, "${tr(lang, "Crônica", "Log")} (${world.chronicle.size})", Icons.Rounded.HistoryEdu),
-            AtlasSegmentItem(1, "${tr(lang, "Povo", "People")} (${world.livingResidents().size})", Icons.Rounded.Groups),
+            AtlasSegmentItem(1, "${tr(lang, "Povo", "People")} (${visiblePeople.size})", Icons.Rounded.Groups),
             AtlasSegmentItem(2, "${tr(lang, "Saber", "Tech")} (${world.inventions.size})", Icons.Rounded.Lightbulb)
         )
     }
@@ -346,8 +366,10 @@ fun ChronicleSheet(
             }
 
             1 -> LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
-                items(world.livingResidents(), key = { it.id }) { r ->
-                    val hh = world.households.find { it.id == r.householdId }
+                items(visiblePeople, key = { it.id }) { r ->
+                    val homeLabel = homeOriginByHousehold[r.householdId] ?: ""
+                    val statusText = if (world.mode == GameMode.STORY) tr(lang, r.statusPt, r.statusEn)
+                        else tr(lang, r.action.pt, r.action.en)
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = c.superficieElevada,
@@ -378,13 +400,13 @@ fun ChronicleSheet(
                                     if (r.favorited) Icon(Icons.Rounded.Star, contentDescription = null, tint = c.latao, modifier = Modifier.size(13.dp))
                                 }
                                 Text(
-                                    text = "${tr(lang, r.masteryRankPt(), r.masteryRankEn())} ${tr(lang, r.vocation.namePt, r.vocation.nameEn)} · ${hh?.name ?: ""}",
+                                    text = "${tr(lang, r.masteryRankPt(), r.masteryRankEn())} ${tr(lang, r.vocation.namePt, r.vocation.nameEn)} · $homeLabel",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = c.tintaMuted,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Text(tr(lang, r.statusPt, r.statusEn), style = MaterialTheme.typography.labelSmall, color = c.acao, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(statusText, style = MaterialTheme.typography.labelSmall, color = c.acao, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             Text("${r.mood}%", style = MilTheme.mono(sizeSp = 12f, bold = true), color = if (r.mood < 40) c.erro else c.acao)
                         }

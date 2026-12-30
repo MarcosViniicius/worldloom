@@ -73,6 +73,8 @@ uniform float uTime;
 uniform float uZoom;
 uniform float uSeason;
 uniform float uLightning;
+uniform vec2 uSolarPosition;
+uniform float uAsh;
 out vec4 fragColor;
 
 float hash21(vec2 p) {
@@ -107,9 +109,12 @@ void main() {
     sky += mix(vec3(0.36, 0.86, 0.96), vec3(0.24, 0.58, 0.92), uDusk) * atmoBand * 0.32;
 
     // Warm sun/dawn glow
-    vec2 sOff = vUv - vec2(0.78, 0.78);
+    vec2 sOff = (vUv - uSolarPosition) * vec2(1.0, 1.0);
     float sunGlow = max(0.0, 1.0 - dot(sOff, sOff) * 5.2);
-    sky += mix(vec3(1.0, 0.93, 0.75), vec3(1.0, 0.56, 0.26), uDusk) * (sunGlow * sunGlow) * (0.28 - uDusk * 0.08);
+    float daylight = smoothstep(0.13, 0.37, uSolarPosition.y);
+    float disc = 1.0 - smoothstep(0.015, 0.026, length(sOff));
+    sky += mix(vec3(1.0, 0.93, 0.75), vec3(1.0, 0.56, 0.26), uDusk) *
+        (sunGlow * sunGlow * 0.22 + disc * 0.8) * daylight;
 
     // Subtle crisp stars in upper cosmos
     if (y > 0.42) {
@@ -124,6 +129,7 @@ void main() {
         }
     }
 
+    sky = mix(sky, vec3(0.37, 0.31, 0.28) * (1.0 - uDusk * 0.52), uAsh * (0.65 - y * 0.28));
     sky += vec3(0.75, 0.88, 1.0) * uLightning * 0.32;
     fragColor = vec4(sky, 1.0);
 }
@@ -172,6 +178,9 @@ in float vCurvedDist;
 
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
+uniform highp sampler2D uShadowHeights;
+uniform float uTemperatureOffset;
+uniform float uLensAccessibility;
 uniform vec3 uSkyColor;
 uniform vec3 uGroundColor;
 uniform float uDusk;
@@ -249,7 +258,7 @@ void main() {
 
     // Data Lens GPU Overlay (colorblind-safe tint + diagonal hatching)
     if (uLensMode > 0.5) {
-        float lv = clamp(vMeta.x, 0.0, 1.0);
+        float lv = clamp(vMeta.x + (uLensMode > 7.5 && uLensMode < 8.5 ? uTemperatureOffset : 0.0), 0.0, 1.0);
         float hatch = step(0.55, fract((vWorldPos.x + vWorldPos.z) * 0.85));
         vec3 lensCol = baseCol;
         if (uLensMode < 1.5) {
@@ -261,13 +270,30 @@ void main() {
         } else if (uLensMode < 4.5) {
             lensCol = mix(vec3(0.32, 0.36, 0.42), vec3(0.22, 0.66, 0.96), lv);
         } else if (uLensMode < 5.5) {
-            lensCol = mix(baseCol * 0.7, vec3(0.96, 0.82, 0.26), lv);
-        } else {
+            lensCol = mix(baseCol * 0.55, vColor.rgb, lv);
+        } else if (uLensMode < 6.5) {
             lensCol = mix(vec3(0.20, 0.55, 0.78), vec3(0.96, 0.32, 0.18), lv);
+        } else if (uLensMode < 7.5) {
+            lensCol = mix(vec3(0.13, 0.18, 0.32), vec3(0.90, 0.82, 0.38), lv);
+        } else {
+            lensCol = mix(vec3(0.16, 0.52, 0.78), vec3(0.96, 0.59, 0.18), lv);
         }
-        float band = (lv > 0.62 && hatch > 0.5) ? 0.14 : 0.0;
+        if (uLensAccessibility > 0.5 && uLensMode < 4.5) {
+            lensCol = mix(vec3(0.16, 0.45, 0.73), vec3(0.92, 0.64, 0.22), lv);
+        }
+        float band = lv > 0.62 ? hatch * 0.14 : 0.0;
+        if (uLensMode < 1.5) {
+            band = hatch * smoothstep(0.22, 0.85, vMeta.w) * 0.27;
+        } else if (uLensMode > 7.5 && uLensMode < 8.5) {
+            float dryFront = smoothstep(0.15, 0.80, -vMeta.w);
+            float moistTint = smoothstep(0.02, 0.35, vMeta.w);
+            lensCol = mix(lensCol, vec3(0.27, 0.63, 0.77), moistTint * 0.22);
+            lensCol = mix(lensCol, vec3(0.82, 0.35, 0.13), dryFront * 0.65);
+            band = hatch * max(smoothstep(0.4, 0.78, vMeta.w), dryFront) * 0.20;
+        }
         baseCol = mix(baseCol, lensCol, 0.62) + vec3(band);
     }
+    if (uLensMode < 0.5) baseCol = mix(baseCol, vec3(0.24, 0.23, 0.21), clamp(vMeta.w, 0.0, 1.0) * 0.69);
 
     // Active Fire / Flood / Frost overlay
     float hazard = vMeta.y;
@@ -278,8 +304,11 @@ void main() {
             emissive = vec3(1.0, 0.38, 0.08) * flick * 0.82;
         } else if (hazard < 2.5) {
             baseCol = mix(baseCol, vec3(0.14, 0.52, 0.74), 0.55);
-        } else {
+        } else if (hazard < 3.5) {
             baseCol = mix(baseCol, vec3(0.84, 0.94, 1.0), 0.62);
+        } else {
+            baseCol = mix(baseCol, vec3(0.30, 0.11, 0.06), 0.7);
+            emissive = vec3(1.0, 0.29, 0.035) * (0.55 + nMid * 1.3);
         }
     }
 
@@ -287,7 +316,20 @@ void main() {
     float ndotl = max(dot(microN, L), 0.0);
     float hemi = clamp(microN.y * 0.5 + 0.5, 0.0, 1.0);
     vec3 ambient = mix(uGroundColor, uSkyColor, hemi) * (0.52 + (1.0 - uDusk) * 0.12);
-    vec3 lit = baseCol * (ambient + uSunColor * ndotl * 0.94) * ao;
+    float shadow = 1.0;
+    if (ndotl > 0.02 && L.y > 0.02 && L.y < 0.94) {
+        ivec2 hi = textureSize(uShadowHeights, 0) - ivec2(1);
+        for (int stepIndex = 1; stepIndex <= 7; ++stepIndex) {
+            float travel = float(stepIndex * stepIndex) * 0.48 + 0.9;
+            vec3 ray = vWorldPos + L * travel;
+            ivec2 cell = ivec2(floor(ray.xz + 0.5));
+            if (any(lessThan(cell, ivec2(0))) || any(greaterThan(cell, hi))) break;
+            float terrainHeight = texelFetch(uShadowHeights, cell, 0).r;
+            shadow = min(shadow, 1.0 - smoothstep(0.18, 0.85, terrainHeight - ray.y) * 0.66);
+        }
+    }
+    vec3 lit = baseCol * (ambient + uSunColor * ndotl * 0.94 * shadow) * ao;
+    if (uLensMode > 0.5) lit = mix(lit, baseCol * 0.81, 0.30 + 0.38 * uDusk);
 
     // Fast squared-distance dusk lanterns (up to 6 nearest lanterns)
     if (uDusk > 0.10 && uLanternCount > 0) {
@@ -455,7 +497,23 @@ void main() {
 
     vec3 lp = aPos * iPosScale.w;
     float sway = iExtra.y;
-    if (sway > 0.001) {
+    if (sway > 1.5) {
+        float gesture = sin(uTime * (sway > 4.5 && sway < 5.5 ? 8.0 : 3.4) + iExtra.x);
+        if (sway > 6.5) {
+            lp.yz = vec2(lp.z * 0.24 + 0.085, lp.y - 0.37);
+        } else if (sway > 5.5) {
+            lp.x += gesture * 0.12 * step(0.48, aPos.y);
+        } else if (sway > 3.5) {
+            lp.z += (gesture * 0.17 + 0.13) * max(0.0, aPos.y);
+            lp.y += abs(gesture) * 0.05;
+        } else if (sway > 2.5) {
+            lp.x += gesture * 0.065 * max(0.0, aPos.y);
+            lp.z += 0.12 * max(0.0, aPos.y);
+        } else {
+            lp.z += abs(gesture) * 0.31 * max(0.0, aPos.y);
+            lp.y -= abs(gesture) * 0.10 * max(0.0, aPos.y);
+        }
+    } else if (sway > 0.001) {
         float phase = iExtra.x + uTime * 2.2;
         lp.x += sin(phase) * sway * max(0.0, aPos.y);
         lp.z += cos(phase * 0.8) * sway * 0.55 * max(0.0, aPos.y);

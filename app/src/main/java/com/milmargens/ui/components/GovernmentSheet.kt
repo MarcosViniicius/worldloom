@@ -40,6 +40,8 @@ fun GovernmentSheet(
     onConstitutionChange: (WorldConstitution) -> Unit,
     onHoldFestival: (String) -> Unit,
     onDiplomacyAction: (Int, String) -> Unit,
+    onManageCity: (Int) -> Unit = {},
+    onObserveOnly: () -> Unit = {},
     onFoundNeighbor: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
@@ -344,6 +346,11 @@ fun GovernmentSheet(
                                 // Peaceful Treaties & Commerce
                                 Text(tr(lang, "TRATADOS & COMÉRCIO", "TREATIES & TRADE"), style = MaterialTheme.typography.labelSmall, color = c.acao, fontWeight = FontWeight.Bold)
                                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (world.mode != GameMode.STORY) {
+                                        DiplomacyChip(tr(lang, "Assumir Cidade", "Govern City"), Icons.Rounded.SwapHoriz, c.latao) {
+                                            onManageCity(city.id)
+                                        }
+                                    }
                                     DiplomacyChip(if (city.hasTradeRoute) tr(lang, "Encerrar Frota", "End Fleet") else tr(lang, "Frota Comercial", "Trade Fleet"), Icons.Rounded.DirectionsBoat, c.acao) {
                                         onDiplomacyAction(city.id, "trade")
                                     }
@@ -427,6 +434,19 @@ fun GovernmentSheet(
                         checked = co.naturalHazardsLevel > 0,
                         onChecked = { onConstitutionChange(co.copy(naturalHazardsLevel = if (it) 1 else 0)) }
                     )
+                    if (world.mode != GameMode.STORY && !world.isObserving) {
+                        Spacer(Modifier.height(4.dp))
+                        OutlinedButton(
+                            onClick = onObserveOnly,
+                            border = BorderStroke(1.dp, c.latao),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        ) {
+                            Icon(Icons.Rounded.Visibility, contentDescription = null, tint = c.latao, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(tr(lang, "Ativar Modo Observador (Atlas Vivo)", "Enter Observer Mode (Living Atlas)"), color = c.tinta)
+                        }
+                    }
                 }
             }
         }

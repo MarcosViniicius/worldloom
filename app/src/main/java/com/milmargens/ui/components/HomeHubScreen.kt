@@ -69,8 +69,14 @@ fun HomeHubScreen(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isLandscape = maxWidth > maxHeight
-        val modeLabel = if (w.mode == GameMode.FREE_SANDBOX) tr(lang, "Livre", "Sandbox") else tr(lang, "Jornada", "Journey")
-        val continueSubtitle = "${tr(lang, "Era", "Era")} ${romanEra(w.era)} · ${tr(lang, "Dia", "Day")} ${w.day} · ${w.livingResidents().size} ${tr(lang, "hab", "pop")} · $modeLabel"
+        val modeLabel = when {
+            w.mode == GameMode.STORY -> tr(lang, "História", "Story")
+            w.mode == GameMode.FREE_SANDBOX -> tr(lang, "Livre", "Sandbox")
+            else -> tr(lang, "Jornada", "Journey")
+        }
+        val displayedTitle = w.displayTitle(tr(lang, "Mundo Autônomo", "Autonomous World"))
+        val displayedEra = if (w.isObserving) maxOf(w.era, w.neighbors.maxOfOrNull { it.era } ?: 1) else w.era
+        val continueSubtitle = "${tr(lang, "Era", "Era")} ${romanEra(displayedEra)} · ${tr(lang, "Dia", "Day")} ${w.day} · ${w.totalLivingPopulation()} ${tr(lang, "hab", "pop")} · $modeLabel"
 
         if (isLandscape) {
             // Subtle side scrim on the left so the living 3D planet shines completely open on the right!
@@ -108,7 +114,7 @@ fun HomeHubScreen(
                 AtlasTitleCrest(centered = false)
 
                 BrassRibbonButton(
-                    text = "${tr(lang, "Continuar", "Continue")} · ${w.cityName}",
+                    text = "${tr(lang, "Continuar", "Continue")} · $displayedTitle",
                     subtitle = continueSubtitle,
                     icon = Icons.Rounded.PlayArrow,
                     onClick = onContinueWorld,
@@ -204,7 +210,7 @@ fun HomeHubScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 BrassRibbonButton(
-                    text = "${tr(lang, "Continuar", "Continue")} · ${w.cityName}",
+                    text = "${tr(lang, "Continuar", "Continue")} · $displayedTitle",
                     subtitle = continueSubtitle,
                     icon = Icons.Rounded.PlayArrow,
                     onClick = onContinueWorld,

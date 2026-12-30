@@ -160,7 +160,7 @@ object SocietyAndRivalsEngine {
         for (i in neighbors.indices) {
             var city = neighbors[i]
             val treasuryGain = (city.population / 3) + (if (city.hasTradeRoute) 6 else 2)
-            city = city.copy(treasury = min(999, city.treasury + treasuryGain))
+            if (w.mode == GameMode.STORY) city = city.copy(treasury = min(999, city.treasury + treasuryGain))
 
             // Autonomous expansionist diplomacy tension if peace is not forced
             if (!w.constitution.permanentPeace && !city.isAllied && !city.federationMember && !city.hasDispute) {
@@ -177,7 +177,7 @@ object SocietyAndRivalsEngine {
             }
 
             // Spawn physical Trade Convoy if trade route active
-            if (city.hasTradeRoute && !city.isEmbargoed && !city.hasDispute) {
+            if (w.mode == GameMode.STORY && city.hasTradeRoute && !city.isEmbargoed && !city.hasDispute) {
                 val activeConvoysForCity = convoys.count { it.toCityId == city.id || it.fromCityId == city.id }
                 if (activeConvoysForCity == 0 && w.day % 4 == 0) {
                     val value = ((10 + city.era * 3 + if (city.jointBridgeBuilt) 8 else 0) * compassMult * craneMult).toInt()
@@ -379,7 +379,8 @@ object SocietyAndRivalsEngine {
      * 15+ contextual Plaza Audiences responding to current taxes, trade, era, and citizens.
      */
     fun generateRichAudience(w: WorldSnapshot, rng: DeterministicRng): AudienceEvent {
-        val speaker = w.livingResidents().randomOrNull()?.name ?: "Lia Moura"
+        val people = w.livingResidents()
+        val speaker = people.getOrNull(DeterministicRng(w.seed + w.day * 313L).nextInt(people.size))?.name ?: "Lia Moura"
         val rivalName = w.neighbors.firstOrNull()?.name ?: "Porto Pedra"
         val pool = listOf(
             AudienceEvent("guild_dock", speaker, "Guilda dos Barqueiros", "Boaters Guild", "Isenção no Cais por Madeira", "Dock Tariff Break for Timber", "Os barqueiros trazem +20 madeira se a Tarifa cair para 0%.", "Boaters offer +20 wood if Market Tariff drops to 0%.", options = listOf(
@@ -661,8 +662,8 @@ object SocietyAndRivalsEngine {
         outer@ for (rad in 2..14) {
             for (dy in -rad..rad) {
                 for (dx in -rad..rad) {
-                    val tx = (w.plazaX + dx).coerceIn(3, WORLD_SIZE - 4)
-                    val ty = (w.plazaY + dy).coerceIn(3, WORLD_SIZE - 4)
+                    val tx = (w.plazaX + dx).coerceIn(3, w.gridSize - 4)
+                    val ty = (w.plazaY + dy).coerceIn(3, w.gridSize - 4)
                     if (w.elevation[w.idx(tx, ty)] in 2..3 && w.structures.none { it.x == tx && it.y == ty }) {
                         homeX = tx; homeY = ty; break@outer
                     }

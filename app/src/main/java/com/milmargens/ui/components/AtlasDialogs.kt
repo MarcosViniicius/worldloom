@@ -40,9 +40,25 @@ import com.milmargens.ui.theme.tr
 fun DynastyTreeDialog(world: WorldSnapshot, onSelectResident: (Int) -> Unit, onDismiss: () -> Unit) {
     val c = MilTheme.colors
     val lang = LocalAppLanguage.current
+    val showGlobal = world.isObserving || world.households.isEmpty()
+    val allEntries = remember(world.households, world.residents, world.neighbors, world.nomads, showGlobal, lang) {
+        if (!showGlobal) {
+            world.households.map { hh -> Triple(hh, world.cityName, world.residents.filter { it.householdId == hh.id }) }
+        } else buildList {
+            for (hh in world.households) add(Triple(hh, world.cityName, world.residents.filter { it.householdId == hh.id }))
+            for (city in world.neighbors) {
+                for (hh in city.households) add(Triple(hh, city.name, city.residents.filter { it.householdId == hh.id }))
+            }
+            val nomadTag = tr(lang, "Nômade", "Nomad")
+            for (band in world.nomads) {
+                for (hh in band.households) add(Triple(hh, nomadTag, band.residents.filter { it.householdId == hh.id }))
+            }
+        }
+    }
+    val livingCount = remember(allEntries) { allEntries.sumOf { (_, _, members) -> members.count { it.isAlive } } }
     AtlasDialogFrame(
         title = tr(lang, "Linhagens & Casas", "Dynasties & Houses"),
-        subtitle = "${world.households.size} ${tr(lang, "lares", "households")} · ${world.livingResidents().size} ${tr(lang, "vivos", "living")}",
+        subtitle = "${allEntries.size} ${tr(lang, "lares", "households")} · $livingCount ${tr(lang, "vivos", "living")}",
         headerIcon = Icons.Rounded.Diversity3,
         accentColor = c.latao,
         onDismiss = onDismiss,
@@ -50,12 +66,13 @@ fun DynastyTreeDialog(world: WorldSnapshot, onSelectResident: (Int) -> Unit, onD
         tag = "dynasty_tree_dialog"
     ) {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
-            items(world.households, key = { it.id }) { hh ->
-                val members = world.residents.filter { it.householdId == hh.id }
+            items(allEntries, key = { (hh, origin, _) -> "${origin}_${hh.id}" }) { (hh, origin, members) ->
                 val founders = members.filter { it.parentId == null }
                 val descendants = members.filter { it.parentId != null }
                 val ordered = founders + descendants
                 val brassLine = c.lataoFilete
+                val levelRoman = romanEra(hh.houseLevel.coerceAtLeast(1))
+                val houseTitle = if (showGlobal) "${hh.name} ($origin) · Nv.$levelRoman" else "${hh.name} · Nv.$levelRoman"
 
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -65,13 +82,13 @@ fun DynastyTreeDialog(world: WorldSnapshot, onSelectResident: (Int) -> Unit, onD
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("${hh.name} · Nv.${romanEra(hh.houseLevel)}", style = MaterialTheme.typography.titleSmall.copy(fontFamily = CinzelDisplayFamily), color = c.acao)
+                            Text(houseTitle, style = MaterialTheme.typography.titleSmall.copy(fontFamily = CinzelDisplayFamily), color = c.acao)
                             ResourceBadge(Icons.Rounded.MonetizationOn, "${hh.coins}", c.ouro)
                         }
                         ordered.forEach { m ->
                             val isDescendant = m.parentId != null
-                            val parentName = m.parentId?.let { pid -> world.residents.find { it.id == pid }?.name }
-                            val partnerName = m.partnerId?.let { pid -> world.residents.find { it.id == pid }?.name }
+                            val parentName = m.parentId?.let { pid -> world.residentWithId(pid)?.name }
+                            val partnerName = m.partnerId?.let { pid -> world.residentWithId(pid)?.name }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()

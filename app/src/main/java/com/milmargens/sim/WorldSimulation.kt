@@ -11,7 +11,16 @@ data class SimulationStepResult(
     val bannerPt: String? = null,
     val bannerEn: String? = null,
     val soundCue: String? = null
-)
+) {
+    fun followedBy(step: SimulationStepResult): SimulationStepResult = SimulationStepResult(
+        snapshot = step.snapshot,
+        vfx = vfx + step.vfx,
+        unlockedCodexIds = unlockedCodexIds + step.unlockedCodexIds,
+        bannerPt = step.bannerPt ?: bannerPt,
+        bannerEn = step.bannerEn ?: bannerEn,
+        soundCue = step.soundCue ?: soundCue
+    )
+}
 
 data class TaxPreview(
     val estimatedSeasonRevenue: Int,
@@ -25,7 +34,11 @@ object WorldSimulation {
 
     fun computeTaxPreview(w: WorldSnapshot): TaxPreview {
         val workingAdults = w.livingResidents().count { it.age in 18..64 && it.sickDays == 0 }
-        val incomePerDay = (workingAdults * 10 * w.craftTaxRate) / 100
+        val projectedPayroll = if (w.mode == GameMode.STORY) workingAdults * 10 else {
+            w.residents.filter { it.isAlive && it.age in 16..64 && it.vocation != w.exemptVocation }
+                .sumOf { if (w.profile.history.isNotEmpty()) it.dailyWage else 3 + it.workTicksToday / 5 }
+        }
+        val incomePerDay = (projectedPayroll * w.craftTaxRate) / 100
         val marketFactor = if (w.structures.any { it.type == StructureType.MARKET && it.isComplete && it.ownerCityId == 0 }) 1 else 0
         val hasGuard = w.structures.any { (it.type == StructureType.GUARD_POST || it.type == StructureType.PALISADE) && it.isComplete && it.ownerCityId == 0 }
         val evasionPct = if (w.craftTaxRate + w.marketTariffRate >= 30 && !hasGuard) 25 else 0
@@ -47,12 +60,29 @@ object WorldSimulation {
     private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 
     fun advanceTurn(w: WorldSnapshot, nowMs: Long): SimulationStepResult {
-        return when (w.turnPhase) {
+        val result = when (w.turnPhase) {
             TurnPhase.DAWN -> stepDawn(w, nowMs)
-            TurnPhase.WORK -> stepWork(w)
+            TurnPhase.WORK -> stepWork(w, nowMs)
             TurnPhase.DISTRIBUTION -> stepDistribution(w)
             TurnPhase.CLOSING -> stepClosing(w, nowMs)
         }
+        val next = result.snapshot
+        val clocked = next.copy(solarMillis = next.turnPhase.ordinal * SolarClock.MILLIS_PER_QUARTER)
+        var updated = result.copy(snapshot = clocked)
+        if (w.mode == GameMode.STORY) return updated
+        updated = updated.followedBy(EcosystemEngine.update(clocked, nowMs))
+        if (updated.snapshot.faunaGroups.isEmpty() && w.forestDensity.isEmpty()) {
+            updated = updated.copy(snapshot = EcosystemEngine.populate(updated.snapshot, false, 1f))
+        }
+        if (w.turnPhase == TurnPhase.CLOSING) {
+            val capital = EconomyEngine.settleCapital(updated.snapshot)
+            updated = updated.followedBy(CivilizationEngine.advanceDay(capital, nowMs))
+            val beforeTrade = updated.snapshot
+            val afterTrade = EconomyEngine.dispatch(beforeTrade)
+            updated = updated.copy(snapshot = afterTrade, unlockedCodexIds = updated.unlockedCodexIds +
+                if (afterTrade.caravans.size > beforeTrade.caravans.size) setOf("react_trade_convoy") else emptySet())
+        }
+        return updated
     }
 
     private fun stepDawn(w: WorldSnapshot, nowMs: Long): SimulationStepResult {
@@ -116,8 +146,8 @@ object WorldSimulation {
                 frost = w.frostTimer.copyOf()
                 moist = w.moisture.copyOf()
             }
-            val hx = rng.nextInt(8, WORLD_SIZE - 9)
-            val hy = rng.nextInt(8, WORLD_SIZE - 9)
+            val hx = rng.nextInt(8, w.gridSize - 9)
+            val hy = rng.nextInt(8, w.gridSize - 9)
             val idx = w.idx(hx, hy)
             when (w.season) {
                 Season.WATERS -> {
@@ -154,12 +184,14 @@ object WorldSimulation {
             }
         }
 
-        val dawnResidents = assignResidentRoutines(
-            w = w.copy(structures = structures, firstFlood = firstFlood),
-            phase = TurnPhase.DAWN,
-            rng = rng,
-            newDay = w.day
-        )
+        val dawnResidents = if (w.mode == GameMode.STORY) {
+            assignResidentRoutines(
+                w = w.copy(structures = structures, firstFlood = firstFlood),
+                phase = TurnPhase.DAWN,
+                rng = rng,
+                newDay = w.day
+            )
+        } else w.residents
 
         val updated = w.copy(
             turnPhase = TurnPhase.WORK,
@@ -178,7 +210,7 @@ object WorldSimulation {
         return SimulationStepResult(updated, vfx)
     }
 
-    private fun stepWork(w: WorldSnapshot): SimulationStepResult {
+    private fun stepWork(w: WorldSnapshot, nowMs: Long): SimulationStepResult {
         val rng = DeterministicRng(w.seed + w.day * 3571L + 11L)
         val living = w.livingResidents()
         val workingAdults = living.filter { it.age in 18..64 && it.sickDays == 0 }
@@ -242,13 +274,21 @@ object WorldSimulation {
             when (st.type) {
                 StructureType.GARDEN -> if (!isFlooded && !isFrosted) {
                     val base = (if (biome == Biome.FLOODPLAIN) 12 else if (biome == Biome.ORCHARD) 10 else 8) + (if (hasStonePlow) 2 else 0)
-                    producedFood += max(2, (base * dryPenalty * mistPenalty * workBonus).toInt())
+                    val ecosystem = if (w.mode == GameMode.STORY) 1f else CivilizationEngine.cropYield(w, st.x, st.y)
+                    producedFood += (base * dryPenalty * mistPenalty * workBonus * ecosystem).toInt()
+                        .coerceAtLeast(if (w.mode == GameMode.STORY) 2 else 0)
                 }
-                StructureType.FISHERY -> producedFood += 5 + (if (hasWovenNets) 2 else 0)
-                StructureType.CORRAL -> producedFood += 5
+                StructureType.FISHERY -> {
+                    val capacity = if (hasWovenNets) 7 else 5
+                    producedFood += if (w.mode == GameMode.STORY) capacity else EcosystemEngine.fisheryYield(w, st.x, st.y, capacity)
+                }
+                StructureType.CORRAL -> if (w.mode == GameMode.STORY) producedFood += 5 else producedFood += EcosystemEngine.corralYield(w, st)
                 StructureType.WELL -> producedWater += 16
                 StructureType.CISTERN -> producedWater += 28
-                StructureType.FOREST_CAMP -> producedWood += when (envLaw) { 0 -> 5; 2 -> 2; else -> 3 }
+                StructureType.FOREST_CAMP -> {
+                    val capacity = when (envLaw) { 0 -> 5; 2 -> 2; else -> 3 }
+                    producedWood += if (w.mode == GameMode.STORY) capacity else EcosystemEngine.timberYield(w, st.x, st.y, capacity)
+                }
                 StructureType.QUARRY -> producedStone += 2
                 StructureType.WORKSHOP -> { producedTools += 1; producedComfort += 2 }
                 StructureType.MINE_FORGE -> { producedMetal += 1 + w.oreRichness[cellIdx] + (if (hasWaterBellows) 2 else 0); producedTools += 1 + (if (hasWaterBellows) 1 else 0) }
@@ -256,38 +296,52 @@ object WorldSimulation {
                 else -> {}
             }
         }
-        if (producedWood == 0 && workingAdults.isNotEmpty()) producedWood = if (envLaw == 0) 3 else 2
+        if (producedWood == 0 && workingAdults.isNotEmpty()) {
+            val capacity = if (envLaw == 0) 3 else 2
+            producedWood = if (w.mode == GameMode.STORY) capacity else EcosystemEngine.timberYield(w, w.plazaX, w.plazaY, capacity)
+        }
         if (producedStone == 0 && workingAdults.isNotEmpty() && w.day % 2 == 0) producedStone = 1
 
         var treasury = w.treasury
         var coinsEmitted = w.coinsEmitted
+        var firmsCash = w.profile.firmsCash
         val households = w.households.toMutableList()
         var dailyTaxIncome = 0
 
         // Night Market Plaza Law (+1 coin per household) & Protectionism workshop bonus
-        if (plazaLaw == 2) treasury += min(6, households.size)
-        if (extTradeLaw == 2) treasury += 2
+        if (w.mode == GameMode.STORY && plazaLaw == 2) treasury += min(6, households.size)
+        if (w.mode == GameMode.STORY && extTradeLaw == 2) treasury += 2
 
         // Collect Property Tax on Lv.2+ estates!
         if (w.propertyTax > 0 && w.day % 5 == 0) {
-            val estates = households.count { it.houseLevel >= 2 }
-            val pTax = estates * w.propertyTax
-            treasury += pTax
-            dailyTaxIncome += pTax
+            if (w.mode == GameMode.STORY) {
+                val pTax = households.count { it.houseLevel >= 2 } * w.propertyTax
+                treasury += pTax
+                dailyTaxIncome += pTax
+            } else for (i in households.indices) {
+                val household = households[i]
+                if (household.houseLevel < 2) continue
+                val tax = min(household.coins, w.propertyTax)
+                households[i] = household.copy(coins = household.coins - tax)
+                treasury += tax
+                dailyTaxIncome += tax
+            }
         }
 
         // Guard Service upkeep & Smuggling prevention
         val guardUpkeep = when (guardLaw) { 1 -> 2; 2 -> 4; else -> 0 }
+        if (w.mode != GameMode.STORY) firmsCash += min(treasury, guardUpkeep)
         treasury = max(0, treasury - guardUpkeep)
 
         // Food Subsidy Budget: buys emergency rations if food is tight
         var bonusSubsidyFood = 0
         if (w.budget.foodSubsidy >= 30 && w.foodFree < living.size * 2 && treasury >= 6) {
             treasury -= 6
+            if (w.mode != GameMode.STORY) firmsCash += 6
             bonusSubsidyFood = 6
         }
 
-        if (w.era >= 3 && workingAdults.isNotEmpty()) {
+        if (w.mode == GameMode.STORY && w.era >= 3 && workingAdults.isNotEmpty()) {
             val regimeTaxMult = when (w.regime) {
                 GovernmentRegime.ASSEMBLY -> 0.90f
                 GovernmentRegime.DYNASTY -> 1.15f
@@ -308,7 +362,7 @@ object WorldSimulation {
             }
         }
 
-        if (hasDoubleLedger && dailyTaxIncome > 0) {
+        if (w.mode == GameMode.STORY && hasDoubleLedger && dailyTaxIncome > 0) {
             val bonusLedger = max(1, (dailyTaxIncome * 0.15f).toInt())
             treasury += bonusLedger
             dailyTaxIncome += bonusLedger
@@ -326,9 +380,9 @@ object WorldSimulation {
         var neighbors = w.neighbors
         val chronicle = w.chronicle.toMutableList()
         var nextId = w.nextEntityId
-        val nowMs = System.currentTimeMillis()
-
-        val routedResidents = assignResidentRoutines(w.copy(structures = structures), TurnPhase.WORK, rng, w.day)
+        val routedResidents = if (w.mode == GameMode.STORY) {
+            assignResidentRoutines(w.copy(structures = structures), TurnPhase.WORK, rng, w.day)
+        } else w.residents
         val updatedResidents = routedResidents.map { r ->
             if (!r.isAlive) r else {
                 val extraXp = when {
@@ -408,6 +462,7 @@ object WorldSimulation {
                 tools = min(90, w.tools + producedTools),
                 comfortGoods = min(90, w.comfortGoods + producedComfort),
                 treasury = treasury,
+                profile = w.profile.copy(firmsCash = firmsCash),
                 trust = trust,
                 coinsEmitted = coinsEmitted,
                 knowledgePoints = w.knowledgePoints + knowledgeGain + (if (hasSchool) 1 else 0),
@@ -464,6 +519,7 @@ object WorldSimulation {
 
         var treasury = w.treasury
         var comfort = w.comfortGoods
+        var firmsCash = w.profile.firmsCash
         var tools = w.tools
         var wood = w.wood
         var stone = w.stone
@@ -483,7 +539,9 @@ object WorldSimulation {
                 if (comfort > 0 && coins >= 16) {
                     comfort--
                     coins -= 4
-                    treasury += max(1, (4 * w.marketTariffRate) / 100)
+                    val tariff = max(1, (4 * w.marketTariffRate) / 100)
+                    treasury += tariff
+                    if (w.mode != GameMode.STORY) firmsCash += 4 - tariff
                 }
                 if (hLevel == 1 && coins >= upgradeLv2Threshold && wood >= 2) {
                     coins -= 10; treasury += 10; wood -= 2; hLevel = 2
@@ -510,7 +568,9 @@ object WorldSimulation {
         var herbs = w.herbs
 
         val distRng = DeterministicRng(w.seed + w.day * 5113L + 3L)
-        val routedForMeals = assignResidentRoutines(w.copy(households = updatedHouseholds, structures = structures), TurnPhase.DISTRIBUTION, distRng, w.day)
+        val routedForMeals = if (w.mode == GameMode.STORY) {
+            assignResidentRoutines(w.copy(households = updatedHouseholds, structures = structures), TurnPhase.DISTRIBUTION, distRng, w.day)
+        } else w.residents
         val updatedResidents = routedForMeals.map { r ->
             if (!r.isAlive) r else {
                 val h = updatedHouseholds.find { it.id == r.householdId }
@@ -553,7 +613,8 @@ object WorldSimulation {
             snapshot = w.copy(
                 turnPhase = TurnPhase.CLOSING,
                 foodFree = foodFree, foodReserve = foodReserve, wood = wood, stone = stone, herbs = herbs, tools = tools, comfortGoods = comfort,
-                treasury = treasury, lastDailyFoodConsumed = demand, households = updatedHouseholds, structures = structures, residents = updatedResidents, firstFlood = nextFirstFlood
+                treasury = treasury, lastDailyFoodConsumed = demand, households = updatedHouseholds, structures = structures,
+                residents = updatedResidents, firstFlood = nextFirstFlood, profile = w.profile.copy(firmsCash = firmsCash)
             ),
             unlockedCodexIds = unlocked, bannerPt = upgradedPt, bannerEn = upgradedEn, soundCue = if (upgradedPt != null) "coin" else null
         )
@@ -604,7 +665,8 @@ object WorldSimulation {
 
         // Autonomous WorldBox-style living expansion & societal life!
         val expandPeriod = if (w.regime == GovernmentRegime.DYNASTY) 5 else 7
-        if (!firstFlood.active && w.constitution.autonomousCities && nextDay % expandPeriod == 0) {
+        if (!firstFlood.active && (!w.isSpontaneous || residents.isNotEmpty()) &&
+            w.constitution.autonomousCities && nextDay % expandPeriod == 0) {
             val rng = DeterministicRng(w.seed + nextDay * 211L)
             val migLaw = w.lawOption(MunicipalLaw.MIGRATION)
             val canImmigrate = when (migLaw) {
@@ -620,7 +682,11 @@ object WorldSimulation {
                     val hasTavern = structures.any { it.type == StructureType.TAVERN && it.ownerCityId == 0 }
                     val hasLibrary = structures.any { it.type == StructureType.LIBRARY && it.ownerCityId == 0 }
                     val hasForge = structures.any { it.type == StructureType.MINE_FORGE && it.ownerCityId == 0 }
+                    val hasDock = structures.any { it.type == StructureType.DOCK && it.ownerCityId == 0 }
+                    val coastDockSpot = if (era >= 3 && !hasDock) findCoastLandNear(w, structures, w.plazaX, w.plazaY, territoryR) else null
+                    val finalSpot = coastDockSpot ?: spot
                     val newType = when {
+                        coastDockSpot != null -> StructureType.DOCK
                         era >= 3 && !hasSchool -> StructureType.SCHOOL
                         era >= 4 && !hasClinic -> StructureType.CLINIC
                         era >= 4 && !hasTavern -> StructureType.TAVERN
@@ -632,9 +698,11 @@ object WorldSimulation {
                         era >= 2 && rng.nextInt(3) == 0 -> StructureType.WORKSHOP
                         else -> StructureType.HOUSE
                     }
-                    structures += Structure(nextId++, newType, spot.first, spot.second, newType.workDays, newType.workDays, builderName = w.cityName, builtDay = nextDay)
+                    structures += Structure(nextId++, newType, finalSpot.first, finalSpot.second, newType.workDays, newType.workDays, builderName = w.cityName, builtDay = nextDay)
                     if (newType == StructureType.HOUSE) {
-                        val hh = Household(households.size + 1, "Casa ${households.size + 1}", spot.first, spot.second, coins = 12)
+                        val householdId = if (w.mode == GameMode.STORY) households.size + 1 else nextId++
+                        val hh = Household(householdId, "Casa ${households.size + 1}", finalSpot.first, finalSpot.second,
+                            coins = if (w.mode == GameMode.STORY) 12 else 0)
                         households += hh
                         if (canImmigrate) {
                             val immigrant = WorldFactory.randomResident(nextId++, hh, rng)
@@ -642,11 +710,11 @@ object WorldSimulation {
                         }
                         territoryR = min(24, territoryR + 1)
                     } else {
-                        chronicle.add(0, ChronicleEntry(nextId++, nextDay, nextSeason, era, "world", "${w.cityName} ergueu ${newType.namePt} por iniciativa cívica.", "${w.cityName} built ${newType.nameEn} through civic initiative.", spot.first, spot.second))
+                        chronicle.add(0, ChronicleEntry(nextId++, nextDay, nextSeason, era, "world", "${w.cityName} ergueu ${newType.namePt} por iniciativa cívica.", "${w.cityName} built ${newType.nameEn} through civic initiative.", finalSpot.first, finalSpot.second))
                     }
                 }
             }
-            neighbors = neighbors.map { city ->
+            if (w.mode == GameMode.STORY) neighbors = neighbors.map { city ->
                 if (structures.count { it.ownerCityId == city.id } < 22) {
                     val spot = findEmptyLandNear(w, structures, city.x, city.y, city.territoryRadius - 1, rng)
                     if (spot != null) {
@@ -693,7 +761,9 @@ object WorldSimulation {
                         statusPt = "Crescendo em ${home.name}", statusEn = "Growing up in ${home.name}"
                     )
                     residents += child
-                    chronicle.add(0, ChronicleEntry(nextId++, nextDay, nextSeason, era, "world", "Nasceu ${child.name} em ${home.name}!", "${child.name} was born in ${home.name}!", home.homeX, home.homeY))
+                    val category = if (w.mode == GameMode.STORY) "world" else "birth"
+                    chronicle.add(0, ChronicleEntry(nextId++, nextDay, nextSeason, era, category,
+                        "Nasceu ${child.name} em ${home.name}!", "${child.name} was born in ${home.name}!", home.homeX, home.homeY))
                 }
             }
         }
@@ -711,7 +781,7 @@ object WorldSimulation {
             protest = w.craftTaxRate >= 35 || trust < 30
 
             val extTradeLaw = w.lawOption(MunicipalLaw.EXTERNAL_TRADE)
-            for (n in neighbors) {
+            if (w.mode == GameMode.STORY) for (n in neighbors) {
                 if (n.hasTradeRoute && !n.isEmbargoed && !n.hasDispute) {
                     val baseGain = if (structures.any { it.type == StructureType.MONUMENT_BRIDGE && it.isComplete }) 20 else 12
                     val gain = when {
@@ -748,7 +818,7 @@ object WorldSimulation {
 
         if (isNewYear && w.constitution.agingEnabled && !firstFlood.active) {
             val rng = DeterministicRng(w.seed + nextYear * 997L)
-            if (w.lawOption(MunicipalLaw.SUCCESSION) == 2) treasury += 6
+            if (w.mode == GameMode.STORY && w.lawOption(MunicipalLaw.SUCCESSION) == 2) treasury += 6
             residents = residents.map { r ->
                 if (!r.isAlive) r else {
                     val newAge = r.age + 1
@@ -759,13 +829,16 @@ object WorldSimulation {
         }
 
         val closeRng = DeterministicRng(w.seed + nextDay * 313L)
-        residents = SocietyAndRivalsEngine.evolveSocialBonds(
+        val preBondResidents = if (w.mode == GameMode.STORY) {
             assignResidentRoutines(
                 w.copy(households = households, structures = structures, residents = residents, trust = trust, protestActive = protest),
                 TurnPhase.CLOSING,
                 closeRng,
                 nextDay
-            ),
+            )
+        } else residents
+        residents = SocietyAndRivalsEngine.evolveSocialBonds(
+            preBondResidents,
             protest,
             nextDay,
             closeRng
@@ -824,10 +897,29 @@ object WorldSimulation {
     private fun findEmptyLandNear(w: WorldSnapshot, structures: List<Structure>, cx: Int, cy: Int, maxR: Int, rng: DeterministicRng): Pair<Int, Int>? {
         val r = maxR.coerceIn(3, 18)
         repeat(18) {
-            val tx = (cx + rng.nextInt(-r, r)).coerceIn(3, WORLD_SIZE - 4)
-            val ty = (cy + rng.nextInt(-r, r)).coerceIn(3, WORLD_SIZE - 4)
+            val tx = (cx + rng.nextInt(-r, r)).coerceIn(3, w.gridSize - 4)
+            val ty = (cy + rng.nextInt(-r, r)).coerceIn(3, w.gridSize - 4)
             if (w.elevation[w.idx(tx, ty)] in 2..3 && structures.none { abs(it.x - tx) <= 1 && abs(it.y - ty) <= 1 }) {
                 return tx to ty
+            }
+        }
+        return null
+    }
+
+    private fun findCoastLandNear(w: WorldSnapshot, structures: List<Structure>, cx: Int, cy: Int, maxR: Int): Pair<Int, Int>? {
+        val r = maxR.coerceIn(3, 18)
+        for (rad in 2..r) {
+            for (dy in -rad..rad) {
+                for (dx in -rad..rad) {
+                    val tx = (cx + dx).coerceIn(2, w.gridSize - 3)
+                    val ty = (cy + dy).coerceIn(2, w.gridSize - 3)
+                    if (w.elevation[w.idx(tx, ty)] in 2..3 && structures.none { it.x == tx && it.y == ty }) {
+                        val touchesWater = (-1..1).any { wy ->
+                            (-1..1).any { wx -> w.inBounds(tx + wx, ty + wy) && w.elevation[w.idx(tx + wx, ty + wy)] <= 1 }
+                        }
+                        if (touchesWater) return tx to ty
+                    }
+                }
             }
         }
         return null
@@ -892,6 +984,12 @@ object WorldSimulation {
         val flood = w.floodTimer.copyOf()
         val frost = w.frostTimer.copyOf()
         val fauna = w.faunaKind.copyOf()
+        val forest = w.forestDensity.takeUnless { it.isEmpty() }?.copyOf()
+        val freshWater = if (tool == PowerTool.PURE_SPRING) w.waterPollution.copyOf() else w.waterPollution
+        var groups = w.faunaGroups
+        var volcanoes = w.volcanoSites
+        var ashUntil = w.ashUntilDay
+        var lava = w.lava
         var residents = w.residents.toMutableList()
         var households = w.households.toMutableList()
         var structures = w.structures.toMutableList()
@@ -975,6 +1073,11 @@ object WorldSimulation {
                 vfxKind = "rain"; sound = "rain"
                 var placed = 0
                 forEachInBrush { _, _, i -> if (elev[i] <= 1) { fauna[i] = 1; placed++ } }
+                if (w.mode != GameMode.STORY) forEachInBrush { x, y, i ->
+                    if (elev[i] <= 1 && groups.none { it.species.aquatic && abs(it.x - x) + abs(it.y - y) < 4 }) {
+                        groups = groups + FaunaGroup(nextId++, FaunaSpecies.FISH_SHOAL, 12, x.toFloat(), y.toFloat(), x, y)
+                    }
+                }
                 toastPt = if (placed > 0) "Cardume solto nas águas!" else "Toque na água para soltar peixes."
                 toastEn = if (placed > 0) "Fish shoal released in water!" else "Tap water to spawn fish."
             }
@@ -989,6 +1092,11 @@ object WorldSimulation {
                 vfxKind = "sculpt"; sound = "click"
                 var placed = 0
                 forEachInBrush { _, _, i -> if (elev[i] >= 2) { fauna[i] = 3; placed++ } }
+                if (w.mode != GameMode.STORY) forEachInBrush { x, y, i ->
+                    if (elev[i] >= 2 && groups.none { it.species == FaunaSpecies.BOAR && abs(it.x - x) + abs(it.y - y) < 4 }) {
+                        groups = groups + FaunaGroup(nextId++, FaunaSpecies.BOAR, 7, x.toFloat(), y.toFloat(), x, y)
+                    }
+                }
                 toastPt = if (placed > 0) "Javalis selvagens soltos na mata!" else "Toque em terra firme para fauna."
                 toastEn = if (placed > 0) "Wild boars released!" else "Tap dry land for boars."
             }
@@ -1014,6 +1122,7 @@ object WorldSimulation {
             PowerTool.PURE_SPRING -> {
                 vfxKind = "heal"; sound = "heal"
                 forEachInBrush { _, _, i -> if (fauna[i] == 3) fauna[i] = 0; moist[i] = max(moist[i], 70); fire[i] = 0 }
+                if (freshWater.isNotEmpty()) forEachInBrush { _, _, i -> freshWater[i] = 0 }
                 residents = residents.map { res ->
                     if (abs(res.worldX - cx) <= r + 10 && abs(res.worldY - cy) <= r + 10) res.copy(sickDays = 0, health = 100, water = 100) else res
                 }.toMutableList()
@@ -1060,6 +1169,22 @@ object WorldSimulation {
                 }
                 toastPt = "Terremoto ergueu montanhas e minérios!"; toastEn = "Earthquake raised peaks & ore!"
             }
+            PowerTool.VOLCANIC_ERUPTION -> {
+                val center = w.idx(cx, cy)
+                if (elev[center] < 2 || w.mode == GameMode.STORY) return SimulationStepResult(w,
+                    bannerPt = "Escolha terra firme em um mundo livre.", bannerEn = "Choose dry land in a sandbox world.")
+                vfxKind = "lava"
+                sound = "eruption"
+                elev[center] = max(4, elev[center])
+                biomes[center] = Biome.ROCKY_HIGHLAND.id
+                lava = if (lava.isEmpty()) IntArray(elev.size) else lava.copyOf()
+                lava[center] = 100
+                volcanoes = volcanoes.filterNot { it.x == cx && it.y == cy } + VolcanoSite(cx, cy, 90, erupting = true)
+                ashUntil = max(w.day + 14, ashUntil)
+                toastPt = "Erupção: a lava desce pelas encostas e as cinzas resfriam a bacia."
+                toastEn = "Eruption: lava descends the slopes and ash cools the basin."
+                chronicle.add(0, ChronicleEntry(nextId++, w.day, w.season, w.era, "ecology", toastPt, toastEn, cx, cy))
+            }
             PowerTool.ORE_METEORITE -> {
                 vfxKind = "meteor"; sound = "storm"; unlocked += "react_meteor_forge"
                 for (dy in -3..3) for (dx in -3..3) {
@@ -1086,7 +1211,7 @@ object WorldSimulation {
                 neighbors += NeighborCity(cId, name, cx, cy, era = 2, population = 14, territoryRadius = 10, relation = 20, bannerColorHex = palette[neighbors.size % palette.size])
                 structures += Structure(nextId++, StructureType.PLAZA, cx, cy, 1, 1, builderName = name, builtDay = w.day, ownerCityId = cId)
                 listOf(-2 to 0, 2 to 0, 0 to 2).forEach { (dx, dy) ->
-                    val hx = (cx + dx).coerceIn(2, WORLD_SIZE - 3); val hy = (cy + dy).coerceIn(2, WORLD_SIZE - 3)
+                    val hx = (cx + dx).coerceIn(2, w.gridSize - 3); val hy = (cy + dy).coerceIn(2, w.gridSize - 3)
                     if (elev[w.idx(hx, hy)] >= 2) structures += Structure(nextId++, StructureType.HOUSE, hx, hy, 2, 2, builderName = name, builtDay = w.day, ownerCityId = cId)
                 }
                 toastPt = "Novo Reino fundado: $name!"
@@ -1095,9 +1220,10 @@ object WorldSimulation {
             }
             PowerTool.SPAWN_RESIDENT -> {
                 vfxKind = "inspire"; sound = "heal"
-                val rng = DeterministicRng(nowMs xor nextId.toLong())
+                val rng = DeterministicRng(w.seed xor nextId.toLong())
                 if (households.isEmpty()) {
-                    val h = Household(1, "Casa Nova", cx, cy, coins = 12)
+                    val h = Household(if (w.mode == GameMode.STORY) 1 else nextId++, "Casa Nova", cx, cy,
+                        coins = if (w.mode == GameMode.STORY) 12 else 0)
                     households += h
                     structures += Structure(nextId++, StructureType.HOUSE, cx, cy, 2, 2, builderName = w.cityName)
                 }
@@ -1182,14 +1308,31 @@ object WorldSimulation {
         }
 
         val emitted = VfxEvent(nextId++, vfxKind, cx.toFloat(), cy.toFloat(), max(2f, r.toFloat()), nowMs)
+        if (forest != null) forEachInBrush { _, _, i ->
+            if (elev[i] <= 1) forest[i] = 0
+            else if (biomes[i] != w.biomeIds[i] || tool == PowerTool.BIOME_FOREST || tool == PowerTool.BIOME_ORCHARD) {
+                forest[i] = when (Biome.fromId(biomes[i])) {
+                    Biome.DENSE_FOREST -> 86
+                    Biome.ORCHARD -> 62
+                    Biome.MEADOW, Biome.FLOODPLAIN -> 16
+                    else -> 6
+                }
+            }
+        }
+        val baseSnapshot = w.copy(
+            terrainRevision = w.terrainRevision + 1,
+            elevation = elev, biomeIds = biomes, moisture = moist, oreRichness = ore,
+            fireTimer = fire, floodTimer = flood, frostTimer = frost, faunaKind = fauna,
+            forestDensity = forest ?: w.forestDensity, faunaGroups = groups, waterPollution = freshWater,
+            volcanoSites = volcanoes, lava = lava, ashUntilDay = ashUntil,
+            residents = residents, households = households, structures = structures, neighbors = neighbors,
+            trust = trust, powersUsedCount = w.powersUsedCount + 1, chronicle = chronicle.take(40), nextEntityId = nextId
+        )
+        val finalSnapshot = if (tool == PowerTool.FOUND_KINGDOM && w.mode != GameMode.STORY) {
+            CivilizationEngine.initializeUnpopulated(baseSnapshot)
+        } else baseSnapshot
         return SimulationStepResult(
-            snapshot = w.copy(
-                terrainRevision = w.terrainRevision + 1,
-                elevation = elev, biomeIds = biomes, moisture = moist, oreRichness = ore,
-                fireTimer = fire, floodTimer = flood, frostTimer = frost, faunaKind = fauna,
-                residents = residents, households = households, structures = structures, neighbors = neighbors,
-                trust = trust, powersUsedCount = w.powersUsedCount + 1, chronicle = chronicle.take(40), nextEntityId = nextId
-            ),
+            snapshot = finalSnapshot,
             vfx = listOf(emitted), unlockedCodexIds = unlocked, bannerPt = toastPt, bannerEn = toastEn, soundCue = sound
         )
     }
@@ -1232,7 +1375,11 @@ object WorldSimulation {
         val builder = w.livingResidents().firstOrNull { it.vocation == Vocation.BUILDER }?.name ?: w.cityName
         val newStructure = Structure(nextId++, type, x, y, if (freeBuild) type.workDays else 1, type.workDays, builderName = builder, builtDay = w.day)
         val households = w.households.toMutableList()
-        if (type == StructureType.HOUSE) households += Household(households.size + 1, "Casa ${households.size + 1}", x, y, coins = 10)
+        if (type == StructureType.HOUSE) {
+            val householdId = if (w.mode == GameMode.STORY) households.size + 1 else nextId++
+            households += Household(householdId, "Casa ${households.size + 1}", x, y,
+                coins = if (w.mode == GameMode.STORY) 10 else 0)
+        }
         val unlocked = if (type.isMonument) setOf("react_monument") else emptySet()
         val chronicle = (listOf(ChronicleEntry(nextId++, w.day, w.season, w.era, "world", "${type.namePt} erguida em ($x, $y).", "${type.nameEn} built at ($x, $y).", x, y)) + w.chronicle).take(40)
 
@@ -1323,7 +1470,11 @@ object WorldSimulation {
                 else -> r
             }
         }
-        val updated = w.copy(treasury = treasury, households = households, residents = updatedResidents)
+        val emittedCoins = if (action == "grant" && w.mode == GameMode.FREE_SANDBOX) {
+            (households.sumOf { it.coins } - w.households.sumOf { it.coins }).coerceAtLeast(0)
+        } else 0
+        val updated = w.copy(treasury = treasury, households = households, residents = updatedResidents,
+            coinsEmitted = w.coinsEmitted + emittedCoins)
         val emitted = if (action in listOf("inspire", "heal", "grant", "order_work")) listOf(VfxEvent(w.nextEntityId, vfxKind, target.worldX, target.worldY, 2.5f, nowMs)) else emptyList()
         return SimulationStepResult(updated, emitted, bannerPt = msgPt.ifBlank { null }, bannerEn = msgEn.ifBlank { null }, soundCue = sound)
     }
@@ -1336,7 +1487,7 @@ object WorldSimulation {
         val rng = DeterministicRng(w.seed + w.neighbors.size * 137L + w.day)
         var bx = 72; var by = 68
         for (attempt in 0..100) {
-            val tx = rng.nextInt(10, WORLD_SIZE - 11); val ty = rng.nextInt(10, WORLD_SIZE - 11)
+            val tx = rng.nextInt(10, w.gridSize - 11); val ty = rng.nextInt(10, w.gridSize - 11)
             if (w.elevation[w.idx(tx, ty)] in 2..3 && abs(tx - w.plazaX) + abs(ty - w.plazaY) >= 22 && w.neighbors.none { abs(it.x - tx) + abs(it.y - ty) < 18 }) {
                 bx = tx; by = ty; break
             }

@@ -34,7 +34,7 @@ object WorldFactory {
     private val OUTFITS = listOf(0xFF00685FL, 0xFFB8583FL, 0xFF9A6700L, 0xFF205B7CL, 0xFF3E7755L, 0xFF7B4B94L)
 
     /**
-     * Default flagship sandbox: Huge 96x96 living Archipelago/Basin with 3 thriving kingdoms,
+     * Default sandbox: large 128×128 archipelago with three kingdoms.
      * running live so the player immediately sees boats, borders, expanding towns, and clear goals!
      */
     fun createDefaultSandbox(): WorldSnapshot = createNewWorld(
@@ -55,7 +55,8 @@ object WorldFactory {
         customFamily: CustomFamilyDraft? = null
     ): WorldSnapshot {
         val terrain = TerrainGenerator.generate(params)
-        val total = WORLD_SIZE * WORLD_SIZE
+        val n = params.gridSize
+        val total = n * n
         val px = terrain.suggestedPlazaX
         val py = terrain.suggestedPlazaY
 
@@ -66,17 +67,17 @@ object WorldFactory {
         var nextId = 100
 
         fun drySpotNear(cx: Int, cy: Int, dx: Int, dy: Int): Pair<Int, Int> {
-            val baseX = (cx + dx).coerceIn(2, WORLD_SIZE - 3)
-            val baseY = (cy + dy).coerceIn(2, WORLD_SIZE - 3)
-            if (terrain.elevation[baseY * WORLD_SIZE + baseX] >= 2 && structures.none { it.x == baseX && it.y == baseY }) {
+            val baseX = (cx + dx).coerceIn(2, n - 3)
+            val baseY = (cy + dy).coerceIn(2, n - 3)
+            if (terrain.elevation[baseY * n + baseX] >= 2 && structures.none { it.x == baseX && it.y == baseY }) {
                 return baseX to baseY
             }
             for (r in 1..6) {
                 for (oy in -r..r) {
                     for (ox in -r..r) {
-                        val tx = (baseX + ox).coerceIn(2, WORLD_SIZE - 3)
-                        val ty = (baseY + oy).coerceIn(2, WORLD_SIZE - 3)
-                        if (terrain.elevation[ty * WORLD_SIZE + tx] >= 2 && structures.none { it.x == tx && it.y == ty }) {
+                        val tx = (baseX + ox).coerceIn(2, n - 3)
+                        val ty = (baseY + oy).coerceIn(2, n - 3)
+                        if (terrain.elevation[ty * n + tx] >= 2 && structures.none { it.x == tx && it.y == ty }) {
                             return tx to ty
                         }
                     }
@@ -85,7 +86,28 @@ object WorldFactory {
             return cx to cy
         }
 
-        if (startType != WorldStartType.VIRGIN_LAND) {
+        fun coastSpotNear(cx: Int, cy: Int, maxR: Int = 7): Pair<Int, Int>? {
+            for (r in 1..maxR) {
+                for (oy in -r..r) {
+                    for (ox in -r..r) {
+                        val tx = (cx + ox).coerceIn(2, n - 3)
+                        val ty = (cy + oy).coerceIn(2, n - 3)
+                        if (terrain.elevation[ty * n + tx] in 2..3 && structures.none { it.x == tx && it.y == ty }) {
+                            val touchesWater = (-1..1).any { dy ->
+                                (-1..1).any { dx ->
+                                    val wx = tx + dx; val wy = ty + dy
+                                    wx in 0 until n && wy in 0 until n && terrain.elevation[wy * n + wx] <= 1
+                                }
+                            }
+                            if (touchesWater) return tx to ty
+                        }
+                    }
+                }
+            }
+            return null
+        }
+
+        if (startType != WorldStartType.VIRGIN_LAND && startType != WorldStartType.SPONTANEOUS) {
             structures += Structure(nextId++, StructureType.PLAZA, px, py, 1, 1, builderName = cityName)
             val wellSpot = drySpotNear(px, py, 0, -2)
             val granarySpot = drySpotNear(px, py, 3, -1)
@@ -99,6 +121,9 @@ object WorldFactory {
             structures += Structure(nextId++, StructureType.GRANARY, granarySpot.first, granarySpot.second, 4, 4, builderName = cityName)
             if (mode == GameMode.FREE_SANDBOX) {
                 structures += Structure(nextId++, StructureType.MARKET, marketSpot.first, marketSpot.second, 6, 6, builderName = cityName)
+                coastSpotNear(px, py, 8)?.let { dockSpot ->
+                    structures += Structure(nextId++, StructureType.DOCK, dockSpot.first, dockSpot.second, 4, 4, builderName = cityName)
+                }
             }
 
             val homeNames = listOf(
@@ -150,6 +175,11 @@ object WorldFactory {
             }
             val g1 = drySpotNear(s1.first, s1.second, -2, -2)
             structures += Structure(nextId++, StructureType.GARDEN, g1.first, g1.second, 2, 2, builderName = "Porto Pedra", ownerCityId = c1Id)
+            val q1 = drySpotNear(s1.first, s1.second, 2, 2)
+            structures += Structure(nextId++, StructureType.QUARRY, q1.first, q1.second, 3, 3, builderName = "Porto Pedra", ownerCityId = c1Id)
+            coastSpotNear(s1.first, s1.second, 8)?.let { dock1 ->
+                structures += Structure(nextId++, StructureType.DOCK, dock1.first, dock1.second, 4, 4, builderName = "Porto Pedra", ownerCityId = c1Id)
+            }
 
             val s2 = terrain.neighborSites.getOrNull(1) ?: (50 to 70)
             val c2Id = nextId++
@@ -165,19 +195,23 @@ object WorldFactory {
             }
             val f2 = drySpotNear(s2.first, s2.second, 2, -2)
             structures += Structure(nextId++, StructureType.MINE_FORGE, f2.first, f2.second, 6, 6, builderName = "Serra Alta", ownerCityId = c2Id)
+            coastSpotNear(s2.first, s2.second, 8)?.let { dock2 ->
+                structures += Structure(nextId++, StructureType.DOCK, dock2.first, dock2.second, 4, 4, builderName = "Serra Alta", ownerCityId = c2Id)
+            }
         }
 
         val startEra = if (mode == GameMode.FREE_SANDBOX) 3 else 1
         val startTreasury = if (mode == GameMode.FREE_SANDBOX) 90 else 28
         val householdCoins = households.sumOf { it.coins }
 
-        return WorldSnapshot(
+        val world = WorldSnapshot(
             worldId = UUID.randomUUID().toString().take(8),
             worldName = worldName.ifBlank { "Arquipélago das Mil Margens" },
             cityName = cityName.ifBlank { "Figueira" },
             mode = mode,
             geoFormat = params.format,
             seed = params.seed,
+            gridSize = n,
             era = startEra,
             paused = false,
             elevation = terrain.elevation,
@@ -205,24 +239,30 @@ object WorldFactory {
             residents = residents,
             structures = structures,
             neighbors = neighbors,
-            constitution = WorldConstitution(permanentPeace = startType != WorldStartType.CONTESTED_BASIN),
+            constitution = WorldConstitution(permanentPeace = startType != WorldStartType.CONTESTED_BASIN &&
+                startType != WorldStartType.SPONTANEOUS),
             chronicle = listOf(
                 ChronicleEntry(
                     id = 1, day = 1, season = Season.WATERS, era = startEra, category = "world",
-                    textPt = "O grande mapa ${params.format.titlePt} ganhou vida! $cityName e reinos vizinhos começaram a crescer.",
-                    textEn = "The grand ${params.format.titleEn} world came alive! $cityName and rival kingdoms began growing.",
+                    textPt = if (startType == WorldStartType.SPONTANEOUS) "Famílias nômades buscam margens férteis para se estabelecer."
+                        else "O grande mapa ${params.format.titlePt} ganhou vida! $cityName e reinos vizinhos começaram a crescer.",
+                    textEn = if (startType == WorldStartType.SPONTANEOUS) "Nomadic families are searching for fertile shores to settle."
+                        else "The grand ${params.format.titleEn} world came alive! $cityName and rival kingdoms began growing.",
                     focusX = px, focusY = py
                 )
             ),
             nextEntityId = nextId + 20
         )
+        if (mode == GameMode.STORY) return world
+        val civilization = CivilizationEngine.initialize(world, startType == WorldStartType.SPONTANEOUS)
+        return EcosystemEngine.populate(civilization, params.volcanicChain, params.faunaDensity)
     }
 
     fun createStory(storyId: String): WorldSnapshot {
         return when (storyId) {
             "first_flood" -> createFirstFloodF01()
             "two_wells" -> {
-                val base = createNewWorld("Ilha dos Dois Poços", "Figueira", GameMode.STORY, TerrainGenParams(104L, GeoFormat.ARCHIPELAGO, climateMoisture = 0.25f), WorldStartType.FIRST_VILLAGE)
+                val base = createNewWorld("Ilha dos Dois Poços", "Figueira", GameMode.STORY, TerrainGenParams(104L, GeoFormat.ARCHIPELAGO, climateMoisture = 0.25f, gridSize = CLASSIC_GRID_SIZE), WorldStartType.FIRST_VILLAGE)
                 val dryMoist = IntArray(base.moisture.size) { i -> (base.moisture[i] - 35).coerceAtLeast(10) }
                 base.copy(
                     storyId = "two_wells", era = 2, season = Season.SUN, wood = 26, stone = 8, moisture = dryMoist,
@@ -230,7 +270,7 @@ object WorldFactory {
                 )
             }
             "two_cities_bridge" -> {
-                val base = createNewWorld("Delta das Pontes", "Figueira", GameMode.STORY, TerrainGenParams(208L, GeoFormat.DELTA), WorldStartType.CONTESTED_BASIN)
+                val base = createNewWorld("Delta das Pontes", "Figueira", GameMode.STORY, TerrainGenParams(208L, GeoFormat.DELTA, gridSize = CLASSIC_GRID_SIZE), WorldStartType.CONTESTED_BASIN)
                 base.copy(
                     storyId = "two_cities_bridge", era = 3, wood = 48, stone = 18, treasury = 50,
                     coinsEmitted = 50 + base.households.sumOf { it.coins },
@@ -240,7 +280,7 @@ object WorldFactory {
                 )
             }
             "tariff_revolt" -> {
-                val base = createNewWorld("Vale da Tarifa", "Figueira", GameMode.STORY, TerrainGenParams(315L, GeoFormat.VALLEY), WorldStartType.FIRST_VILLAGE)
+                val base = createNewWorld("Vale da Tarifa", "Figueira", GameMode.STORY, TerrainGenParams(315L, GeoFormat.VALLEY, gridSize = CLASSIC_GRID_SIZE), WorldStartType.FIRST_VILLAGE)
                 base.copy(
                     storyId = "tariff_revolt", era = 3, treasury = 18, coinsEmitted = 18 + base.households.sumOf { it.coins },
                     craftTaxRate = 35, marketTariffRate = 25, trust = 38, protestActive = true,
@@ -249,11 +289,11 @@ object WorldFactory {
                 )
             }
             "copper_star" -> {
-                val base = createNewWorld("Planalto Estrelado", "Figueira", GameMode.STORY, TerrainGenParams(422L, GeoFormat.PLATEAU, mineralRichness = 0.85f), WorldStartType.CONTESTED_BASIN)
+                val base = createNewWorld("Planalto Estrelado", "Figueira", GameMode.STORY, TerrainGenParams(422L, GeoFormat.PLATEAU, mineralRichness = 0.85f, gridSize = CLASSIC_GRID_SIZE), WorldStartType.CONTESTED_BASIN)
                 val oreMut = base.oreRichness.copyOf()
-                val tx0 = (base.plazaX + 6).coerceIn(3, WORLD_SIZE - 4)
-                val ty0 = (base.plazaY + 4).coerceIn(3, WORLD_SIZE - 4)
-                for (dy in -2..2) for (dx in -2..2) oreMut[(ty0 + dy) * WORLD_SIZE + (tx0 + dx)] = 3
+                val tx0 = (base.plazaX + 6).coerceIn(3, base.gridSize - 4)
+                val ty0 = (base.plazaY + 4).coerceIn(3, base.gridSize - 4)
+                for (dy in -2..2) for (dx in -2..2) oreMut[base.idx(tx0 + dx, ty0 + dy)] = 3
                 base.copy(
                     storyId = "copper_star", era = 3, stone = 24, wood = 36, metal = 6, treasury = 50,
                     coinsEmitted = 50 + base.households.sumOf { it.coins }, oreRichness = oreMut,
@@ -266,9 +306,9 @@ object WorldFactory {
 
     fun createFirstFloodF01(): WorldSnapshot {
         val terrain = TerrainGenerator.generateCanonicalF01()
-        val total = WORLD_SIZE * WORLD_SIZE
+        val total = CLASSIC_GRID_SIZE * CLASSIC_GRID_SIZE
         val flood = IntArray(total)
-        for (dy in -2..2) for (dx in -2..2) flood[(48 + dy) * WORLD_SIZE + (44 + dx)] = 6
+        for (dy in -2..2) for (dx in -2..2) flood[(48 + dy) * CLASSIC_GRID_SIZE + (44 + dx)] = 6
 
         val px = 48
         val py = 44

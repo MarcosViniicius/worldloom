@@ -28,6 +28,7 @@ internal data class RenderSceneState(
     val activeBrushRadius: Int?,
     val isPaintMode: Boolean,
     val selectedBuildType: StructureType?,
+    val isColorblindMode: Boolean,
     val isHomeShowcase: Boolean = false
 )
 
@@ -37,7 +38,7 @@ internal data class RenderSceneState(
  * Optimizations:
  * - Dedicated GL-thread camera instance (zero data race with UI thread!).
  * - All uniform locations cached once on surface creation (zero glGetUniformLocation per frame!).
- * - Single-draw-call merged terrain VBO + 32x32 water mesh + hardware-instanced 3D models.
+ * - Individually streamed terrain sectors, shared water mesh and hardware-instanced models.
  * - Reusable off-heap FloatBuffers inside FloatArrayBuilder (zero ByteBuffer.allocateDirect per frame!).
  * - Pre-baked tree heights/scales/yaws and capped 30 FPS frame pacing so mobile GPUs & emulators stay silky smooth.
  */
@@ -57,7 +58,13 @@ internal class MilMargensGlRenderer(
 
     // Cached Uniform Locations (zero string lookups per frame!)
     private var uSkyDusk = -1; private var uSkyTime = -1; private var uSkyZoom = -1
+    private var uTerShadowHeights = -1
+    private var uTerTemperature = -1
+    private var uTerLensAccessibility = -1
+    private val stylesByCity = android.util.SparseArray<ArchitecturalStyle>()
     private var uSkySeason = -1; private var uSkyLightning = -1
+    private var uSkySolar = -1
+    private var uSkyAsh = -1
 
     private var uTerViewProj = -1; private var uTerCamTarget = -1; private var uTerPlanetR = -1
     private var uTerSunDir = -1; private var uTerSunColor = -1; private var uTerSkyColor = -1
@@ -82,7 +89,7 @@ internal class MilMargensGlRenderer(
     private var particleVbo = 0
 
     private var startTimeNs = System.nanoTime()
-    private var lastFrameEndNs = 0L
+    private var lastFrameStartNs = 0L
 
     private class CachedTree(
         val x: Int, val z: Int, val y: Float,
@@ -90,8 +97,7 @@ internal class MilMargensGlRenderer(
     )
     private class CachedFauna(val x: Int, val z: Int, val kind: Int)
 
-    private var cachedTreeWorldId = ""
-    private var cachedTreeRev = -1
+    private var cachedNature: WorldSnapshot? = null
     private var treeSpots: List<CachedTree> = emptyList()
     private var faunaSpots: List<CachedFauna> = emptyList()
 
@@ -99,8 +105,10 @@ internal class MilMargensGlRenderer(
     private val instanceBatches = HashMap<MeshKind, FloatArrayBuilder>(MeshKind.entries.size)
     private val particleFloats = FloatArrayBuilder(2048)
     private val lanternArray = FloatArray(6 * 4)
-    private val neighborColors = HashMap<Int, Long>(16)
-    private val occupiedTiles = HashSet<Int>(256)
+    private val neighborColors = android.util.SparseLongArray(16)
+    private val occupiedTiles = BooleanArray(LARGE_GRID_SIZE * LARGE_GRID_SIZE)
+    private var occupiedStructures: List<Structure>? = null
+    private var occupiedGridSize = 0
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
@@ -111,8 +119,8 @@ internal class MilMargensGlRenderer(
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
 
         terrainManager.resetForNewContext()
-        cachedTreeWorldId = ""
-        cachedTreeRev = -1
+        cachedNature = null
+        occupiedStructures = null
 
         skyProgram = GlShaderLib.buildSkyProgram()
         terrainProgram = GlShaderLib.buildTerrainProgram()
@@ -128,14 +136,19 @@ internal class MilMargensGlRenderer(
         instanceVbo = vbos[0]
         particleVbo = vbos[1]
         startTimeNs = System.nanoTime()
-        lastFrameEndNs = 0L
+        lastFrameStartNs = 0L
     }
 
     private fun cacheUniformLocations() {
+        uTerShadowHeights = GLES30.glGetUniformLocation(terrainProgram, "uShadowHeights")
+        uTerTemperature = GLES30.glGetUniformLocation(terrainProgram, "uTemperatureOffset")
+        uTerLensAccessibility = GLES30.glGetUniformLocation(terrainProgram, "uLensAccessibility")
         uSkyDusk = GLES30.glGetUniformLocation(skyProgram, "uDusk")
         uSkyTime = GLES30.glGetUniformLocation(skyProgram, "uTime")
         uSkyZoom = GLES30.glGetUniformLocation(skyProgram, "uZoom")
         uSkySeason = GLES30.glGetUniformLocation(skyProgram, "uSeason")
+        uSkySolar = GLES30.glGetUniformLocation(skyProgram, "uSolarPosition")
+        uSkyAsh = GLES30.glGetUniformLocation(skyProgram, "uAsh")
         uSkyLightning = GLES30.glGetUniformLocation(skyProgram, "uLightning")
 
         uTerViewProj = GLES30.glGetUniformLocation(terrainProgram, "uViewProj")
@@ -195,8 +208,8 @@ internal class MilMargensGlRenderer(
             GraphicsQuality.ECONOMY -> 45L   // ~22 FPS
         }
         val frameStartNs = System.nanoTime()
-        if (lastFrameEndNs > 0L) {
-            val elapsedMs = (frameStartNs - lastFrameEndNs) / 1_000_000L
+        if (lastFrameStartNs > 0L) {
+            val elapsedMs = (frameStartNs - lastFrameStartNs) / 1_000_000L
             if (elapsedMs < targetFrameMs) {
                 try {
                     Thread.sleep(targetFrameMs - elapsedMs)
@@ -204,6 +217,7 @@ internal class MilMargensGlRenderer(
                 }
             }
         }
+        lastFrameStartNs = System.nanoTime()
 
         val world = st.world
         val nowMs = System.currentTimeMillis()
@@ -223,15 +237,14 @@ internal class MilMargensGlRenderer(
             viewportH
         )
 
-        val dusk = when (st.lightMode) {
-            LightMode.MORNING_SUN -> 0.0f
-            LightMode.LANTERN_DUSK -> 0.85f
-            LightMode.AUTO_CYCLE -> {
-                val slowCycle = (sin(elapsedSec * 0.032f - 0.6f) * 0.5f + 0.5f)
-                val phaseNudge = if (world.turnPhase == TurnPhase.CLOSING) 0.16f else 0.0f
-                (slowCycle * 0.78f + phaseNudge).coerceIn(0f, 0.88f)
-            }
+        val solarTime = when (st.lightMode) {
+            LightMode.MORNING_SUN -> 0.38f
+            LightMode.LANTERN_DUSK -> 0.76f
+            LightMode.AUTO_CYCLE -> if (st.isHomeShowcase) 0.43f + sin(elapsedSec * 0.04f) * 0.07f else world.timeOfDay
         }
+        val dusk = SolarClock.darkness(solarTime)
+        val solarAngle = (solarTime - 0.25f) * (2f * Math.PI.toFloat())
+        val altitude = SolarClock.altitude(solarTime)
 
         var lightningFlash = 0f
         for (vfx in st.vfxEvents) {
@@ -249,16 +262,18 @@ internal class MilMargensGlRenderer(
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
 
         // 1. Cosmic Starfield & Planetary Atmosphere
-        drawSky(dusk, elapsedSec, st.cameraZoom, world.season.ordinal.toFloat(), lightningFlash)
+        val sunScreenX = 0.53f + cos(solarAngle - effectiveYaw * (Math.PI.toFloat() / 180f)) * 0.36f
+        drawSky(dusk, elapsedSec, st.cameraZoom, world.season.ordinal.toFloat(), lightningFlash,
+            sunScreenX, 0.25f + altitude * 0.62f, world.day < world.ashUntilDay)
 
-        // Directional Sun / Moon lighting vectors
-        val sunAngle = 0.78f + dusk * 1.15f
-        val sunX = cos(sunAngle) * 0.75f
-        val sunY = (0.86f - dusk * 0.42f).coerceAtLeast(0.32f)
-        val sunZ = sin(sunAngle) * 0.55f
-        val sunR = lerp(1.00f, 0.94f, dusk)
-        val sunG = lerp(0.95f, 0.64f, dusk)
-        val sunB = lerp(0.84f, 0.44f, dusk)
+        val sunX = cos(solarAngle)
+        val sunY = altitude
+        val sunZ = (1f - altitude * altitude) * 0.32f + 0.18f
+        val sunlight = ((altitude + 0.08f) * 3f).coerceIn(0f, 1f)
+        val sunset = (1f - altitude * 2f).coerceIn(0f, 1f)
+        val sunR = lerp(1.00f, 0.94f, sunset) * sunlight
+        val sunG = lerp(0.95f, 0.64f, sunset) * sunlight
+        val sunB = lerp(0.84f, 0.44f, sunset) * sunlight
         val skyR = lerp(0.56f, 0.20f, dusk)
         val skyG = lerp(0.76f, 0.30f, dusk)
         val skyB = lerp(0.96f, 0.52f, dusk)
@@ -266,13 +281,16 @@ internal class MilMargensGlRenderer(
         val gndG = lerp(0.34f, 0.14f, dusk)
         val gndB = lerp(0.28f, 0.20f, dusk)
 
-        // 2. 3D Sculpted Curved Terrain (1 single draw call!)
+        // Draw the current map's terrain sectors.
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, terrainManager.shadowTexture)
         drawTerrainPass(
             sunX, sunY, sunZ, sunR, sunG, sunB, skyR, skyG, skyB, gndR, gndG, gndB,
             dusk, elapsedSec, st.lens.ordinal.toFloat(), lightningFlash,
             world.plazaX.toFloat(), world.plazaY.toFloat(), world.playerTerritoryRadius.toFloat(),
-            lanternCount
+            lanternCount, RegionalClimate.hourlyOffset(world.timeOfDay) / 55f, st.isColorblindMode
         )
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
 
         // 3. Animated 3D Water Surface
         drawWaterPass(sunX, sunY, sunZ, dusk, elapsedSec, lanternCount)
@@ -286,10 +304,10 @@ internal class MilMargensGlRenderer(
         // 5. Dynamic 3D Weather & Power VFX Particles
         drawParticlesPass(st, elapsedSec, nowMs, dusk)
 
-        lastFrameEndNs = System.nanoTime()
     }
 
-    private fun drawSky(dusk: Float, time: Float, zoom: Float, seasonOrd: Float, lightning: Float) {
+    private fun drawSky(dusk: Float, time: Float, zoom: Float, seasonOrd: Float, lightning: Float,
+        sunX: Float, sunY: Float, ash: Boolean) {
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         GLES30.glDepthMask(false)
         GLES30.glUseProgram(skyProgram)
@@ -297,6 +315,8 @@ internal class MilMargensGlRenderer(
         GLES30.glUniform1f(uSkyTime, time)
         GLES30.glUniform1f(uSkyZoom, zoom)
         GLES30.glUniform1f(uSkySeason, seasonOrd)
+        GLES30.glUniform2f(uSkySolar, sunX, sunY)
+        GLES30.glUniform1f(uSkyAsh, if (ash) 1f else 0f)
         GLES30.glUniform1f(uSkyLightning, lightning)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
         GLES30.glDepthMask(true)
@@ -310,9 +330,14 @@ internal class MilMargensGlRenderer(
         gndR: Float, gndG: Float, gndB: Float,
         dusk: Float, time: Float, lensOrd: Float, lightning: Float,
         plazaX: Float, plazaZ: Float, territoryRadius: Float,
-        lanternCount: Int
+        lanternCount: Int,
+        temperatureOffset: Float,
+        accessibleLens: Boolean
     ) {
         GLES30.glUseProgram(terrainProgram)
+        GLES30.glUniform1i(uTerShadowHeights, 0)
+        GLES30.glUniform1f(uTerTemperature, temperatureOffset)
+        GLES30.glUniform1f(uTerLensAccessibility, if (accessibleLens) 1f else 0f)
         GLES30.glUniformMatrix4fv(uTerViewProj, 1, false, glCamera.vpMatrix, 0)
         GLES30.glUniform2f(uTerCamTarget, glCamera.targetX, glCamera.targetZ)
         GLES30.glUniform1f(uTerPlanetR, glCamera.planetRadius)
@@ -372,9 +397,18 @@ internal class MilMargensGlRenderer(
         val cullR2 = (cullRadius * cullRadius).coerceAtLeast(950f)
 
         neighborColors.clear()
-        for (nb in world.neighbors) neighborColors[nb.id] = nb.bannerColorHex
-        occupiedTiles.clear()
-        for (s in world.structures) occupiedTiles.add(s.y * WORLD_SIZE + s.x)
+        stylesByCity.clear()
+        stylesByCity.put(0, world.profile.style)
+        for (nb in world.neighbors) {
+            neighborColors.put(nb.id, nb.bannerColorHex)
+            stylesByCity.put(nb.id, nb.profile.style)
+        }
+        if (occupiedStructures !== world.structures || occupiedGridSize != world.gridSize) {
+            occupiedStructures = world.structures
+            occupiedGridSize = world.gridSize
+            occupiedTiles.fill(false)
+            for (s in world.structures) if (world.inBounds(s.x, s.y)) occupiedTiles[world.idx(s.x, s.y)] = true
+        }
 
         val glowBase = (dusk * 1.15f + (if (world.festivalDaysLeft > 0) 0.55f else 0.12f)).coerceIn(0.10f, 1.25f)
 
@@ -384,12 +418,14 @@ internal class MilMargensGlRenderer(
             val dx = s.x - cx; val dz = s.y - cz
             if (dx * dx + dz * dz > cullR2 * 1.5f) continue
             val h = if (s.type.onWater) WATER_LEVEL_Y else terrainManager.sampleSmoothedHeight(s.x.toFloat(), s.y.toFloat())
-            val kind = meshLib.meshForStructure(s.type, s.level, s.isComplete)
-            val accentHex = if (s.ownerCityId == 0) 0xFF14B8A6L else (neighborColors[s.ownerCityId] ?: 0xFFD97706L)
+            val style = stylesByCity.get(s.ownerCityId) ?: ArchitecturalStyle.RIVERINE
+            val kind = meshLib.meshForStructure(s.type, s.level, s.isComplete, style)
+            val accentHex = neighborColors.get(s.ownerCityId, world.profile.style.bannerHex)
             val scale = when {
                 s.type.isMonument -> 1.32f
                 s.type == StructureType.PLAZA -> 1.18f
                 s.type == StructureType.MARKET || s.type == StructureType.SCHOOL || s.type == StructureType.LIBRARY -> 1.06f
+                s.type == StructureType.HOUSE && style != ArchitecturalStyle.RIVERINE -> 0.87f + s.level * 0.12f
                 else -> 0.94f
             }
             val yaw = ((s.x * 17 + s.y * 31) and 3) * (PI.toFloat() * 0.5f)
@@ -421,8 +457,8 @@ internal class MilMargensGlRenderer(
         while (ti < treeSpots.size && treesDrawn < maxTrees) {
             val t = treeSpots[ti]
             ti += treeStep
-            val idx = t.z * WORLD_SIZE + t.x
-            if (occupiedTiles.contains(idx)) continue
+            val idx = t.z * world.gridSize + t.x
+            if (occupiedTiles[idx]) continue
             val dx = t.x - cx; val dz = t.z - cz
             if (dx * dx + dz * dz > cullR2) continue
             val r: Float; val g: Float; val b: Float
@@ -435,23 +471,66 @@ internal class MilMargensGlRenderer(
             treesDrawn++
         }
 
-        // 3. Articulated 3D Citizens
+        // Full gestures at street level, inexpensive silhouettes in the wider district.
         if (st.cameraZoom >= 0.60f) {
-            for (res in world.residents) {
-                if (!res.isAlive) continue
-                val dx = res.worldX - cx; val dz = res.worldY - cz
-                if (dx * dx + dz * dz > cullR2) continue
-                val h = terrainManager.sampleSmoothedHeight(res.worldX, res.worldY)
-                val moveDx = res.targetX - res.worldX
-                val moveDz = res.targetY - res.worldY
-                val moving = (moveDx * moveDx + moveDz * moveDz) > 0.01f
-                val yaw = if (moving) atan2(moveDx, moveDz) else (res.id * 1.1f)
-                val bounce = if (moving && !st.reduceMotion) -0.09f else 0f
-                val sc = if (res.age < 12) 0.56f else 0.78f
-                pushInstanceHex(MeshKind.VILLAGER, res.worldX, h, res.worldY, sc, yaw, res.outfitHex, res.id * 0.7f, bounce, 0f, 1f)
-
-                if (res.id == st.selectedResidentId) {
-                    pushInstance(MeshKind.RING_CURSOR, res.worldX, h + 0.06f, res.worldY, 0.75f, time * 1.4f, 0.10f, 0.88f, 0.76f, 0f, 0f, 0.9f, 0.92f)
+            drawResidents(world.residents, st, cx, cz, cullR2, time)
+            for (city in world.neighbors) drawResidents(city.residents, st, cx, cz, cullR2, time)
+            for (band in world.nomads) drawResidents(band.residents, st, cx, cz, cullR2, time)
+        }
+        if (st.lens == DataLens.POPULATION) {
+            for (index in world.chronicle.indices) {
+                val entry = world.chronicle[index]
+                if (entry.category != "birth" || world.day - entry.day !in 0..2) continue
+                val x = entry.focusX.toFloat()
+                val z = entry.focusY.toFloat()
+                val h = terrainManager.sampleSmoothedHeight(x, z)
+                val ring = if (st.reduceMotion) 1.15f else 1.15f + sin(time * 2.4f + entry.id) * 0.25f
+                pushInstance(MeshKind.RING_CURSOR, x, h + 0.12f, z, ring, 0f,
+                    0.99f, 0.82f, 0.28f, 0f, 0f, 0.65f, 0.90f)
+            }
+        }
+        for (band in world.nomads) {
+            val x = band.siteX.toFloat()
+            val z = band.siteY.toFloat()
+            val h = terrainManager.sampleSmoothedHeight(x, z)
+            pushInstanceHex(MeshKind.HOUSE_BOREAL, x, h, z, 0.70f, band.id * 0.3f,
+                band.culture.style.bannerHex, 0f, 0f, glowBase, 1f)
+        }
+        for (volcano in world.volcanoSites) {
+            if (!world.inBounds(volcano.x, volcano.y)) continue
+            val vx = volcano.x.toFloat()
+            val vz = volcano.y.toFloat()
+            val dx = vx - cx
+            val dz = vz - cz
+            if (dx * dx + dz * dz > cullR2 * 2.2f) continue
+            val vh = terrainManager.sampleSmoothedHeight(vx, vz)
+            val magmaGlow = if (volcano.erupting) 1.35f else (0.18f + volcano.pressure * 0.009f).coerceIn(0.18f, 1.10f)
+            pushInstance(MeshKind.VOLCANO_CONE, vx, vh, vz, 1.32f, (volcano.x * 13 + volcano.y * 7) * 0.4f,
+                1f, 0.38f, 0.08f, 0f, 0f, magmaGlow, 1f)
+        }
+        for (trade in world.caravans) {
+            if (trade.route.isEmpty()) continue
+            val n = world.gridSize
+            val leg = trade.progress.toInt().coerceIn(trade.route.indices)
+            val current = trade.route[leg]
+            val next = trade.route[(leg + 1).coerceAtMost(trade.route.lastIndex)]
+            val blend = trade.progress - leg
+            val x = lerp((current % n).toFloat(), (next % n).toFloat(), blend)
+            val z = lerp((current / n).toFloat(), (next / n).toFloat(), blend)
+            val y = if (trade.byWater) WATER_LEVEL_Y else terrainManager.sampleSmoothedHeight(x, z)
+            val yaw = atan2((next % n - current % n).toFloat(), (next / n - current / n).toFloat())
+            val model = if (trade.byWater) MeshKind.BOAT else MeshKind.CARAVAN
+            val banner = neighborColors.get(trade.fromCityId, world.profile.style.bannerHex)
+            pushInstanceHex(model, x, y, z, 0.94f, yaw, banner, trade.id.toFloat(),
+                if (st.reduceMotion) 0f else 0.022f, glowBase, 1f)
+            if (st.lens == DataLens.WEALTH_TAX || st.lens == DataLens.BORDERS_ROUTES) {
+                for (i in 0..trade.route.lastIndex step 3) {
+                    val cell = trade.route[i]
+                    val rx = (cell % n).toFloat()
+                    val rz = (cell / n).toFloat()
+                    val ry = max(WATER_LEVEL_Y, terrainManager.sampleSmoothedHeight(rx, rz))
+                    val pulse = if (st.reduceMotion) 0.50f else 0.50f + sin(time * 3f - i * 0.35f) * 0.19f
+                    pushInstanceHex(MeshKind.RING_CURSOR, rx, ry + 0.10f, rz, 0.46f, 0f, banner, 0f, 0f, pulse, pulse)
                 }
             }
         }
@@ -478,7 +557,28 @@ internal class MilMargensGlRenderer(
         }
 
         // 6. Living Fauna (close zoom only)
-        if (st.cameraZoom >= 1.10f && st.quality != GraphicsQuality.ECONOMY) {
+        for (group in world.faunaGroups) {
+            val dx = group.x - cx
+            val dz = group.y - cz
+            if (dx * dx + dz * dz > cullR2) continue
+            val yaw = atan2(group.targetX - group.x, group.targetY - group.y)
+            val individuals = if (st.cameraZoom > 1.5f) group.count.coerceIn(1, 7) else 1
+            val tint = when {
+                group.species.aquatic -> 0xFF56B4E9L
+                group.species.predator -> 0xFFD55E00L
+                group.ownerCityId != null -> 0xFFE8D3A8L
+                else -> 0xFFE69F00L
+            }
+            for (i in 0 until individuals) {
+                val x = group.x + cos(i * 2.39f) * i * 0.18f
+                val z = group.y + sin(i * 2.39f) * i * 0.18f
+                val h = if (group.species.aquatic) WATER_LEVEL_Y + 0.03f else terrainManager.sampleSmoothedHeight(x, z)
+                val scale = if (group.species == FaunaSpecies.BEAR || group.species == FaunaSpecies.CATTLE) 0.88f else 0.58f
+                pushInstanceHex(MeshKind.FAUNA, x, h, z, scale, yaw, tint, group.id + i * 2f,
+                    if (st.reduceMotion) 0f else -0.046f, 0f, 1f)
+            }
+        }
+        if (world.mode == GameMode.STORY && st.cameraZoom >= 1.10f && st.quality != GraphicsQuality.ECONOMY) {
             for (f in faunaSpots) {
                 val dx = f.x - cx; val dz = f.z - cz
                 if (dx * dx + dz * dz > cullR2 * 0.50f) continue
@@ -499,7 +599,7 @@ internal class MilMargensGlRenderer(
         if (st.quality != GraphicsQuality.ECONOMY) {
             val cloudCount = if (st.quality == GraphicsQuality.HIGH) 6 else 4
             for (ci in 0 until cloudCount) {
-                val cloudX = ((ci * 22f + time * (0.42f + (ci % 3) * 0.14f)) % (WORLD_SIZE + 16f)) - 8f
+                val cloudX = ((ci * 22f + time * (0.42f + (ci % 3) * 0.14f)) % (world.gridSize + 16f)) - 8f
                 val cloudZ = 12f + ci * 18f
                 val cloudY = 9.5f + (ci % 3) * 1.4f
                 pushInstance(MeshKind.CLOUD_PUFF, cloudX, cloudY, cloudZ, 1.45f + (ci % 3) * 0.40f, ci * 0.9f, 1f, 1f, 1f, 0f, 0f, 0f, 0.54f)
@@ -509,8 +609,8 @@ internal class MilMargensGlRenderer(
         // 8. Interactive 3D Placement Hologram OR Glowing Brush Ring
         val hover = st.hoverTile
         if (hover != null && st.activeBrushRadius != null && st.isPaintMode) {
-            val hx = hover.first.coerceIn(0, WORLD_SIZE - 1)
-            val hz = hover.second.coerceIn(0, WORLD_SIZE - 1)
+            val hx = hover.first.coerceIn(0, world.gridSize - 1)
+            val hz = hover.second.coerceIn(0, world.gridSize - 1)
             val hh = max(WATER_LEVEL_Y, terrainManager.sampleSmoothedHeight(hx.toFloat(), hz.toFloat()))
             val bType = st.selectedBuildType
             if (bType != null) {
@@ -588,6 +688,27 @@ internal class MilMargensGlRenderer(
     private fun drawParticlesPass(st: RenderSceneState, time: Float, nowMs: Long, dusk: Float) {
         particleFloats.clear()
         val world = st.world
+        val front = world.weather
+        val isWet = front.kind == WeatherKind.RAIN || front.kind == WeatherKind.STORM
+        val ash = world.day < world.ashUntilDay || front.kind == WeatherKind.ASH
+        val snow = front.kind == WeatherKind.SNOW
+        if (!st.reduceMotion && (isWet || ash || snow)) {
+            val cx = glCamera.targetX
+            val cz = glCamera.targetZ
+            val samples = if (st.quality == GraphicsQuality.ECONOMY) 16 else if (front.kind == WeatherKind.STORM) 54 else 34
+            for (i in 0 until samples) {
+                val px = cx + sin(i * 2.74f) * (8f + i % 12) + (if (ash || snow) sin(time * 0.9f + i) * 2f else 0f)
+                val pz = cz + cos(i * 5.73f) * (8f + i % 12)
+                val fx = px - front.x
+                val fz = pz - front.y
+                if (!ash && fx * fx + fz * fz > front.radius * front.radius) continue
+                val height = terrainManager.sampleSmoothedHeight(px, pz)
+                val fall = 1f - (time * (if (isWet) 1.3f else 0.26f) + i * 0.217f) % 1f
+                if (isWet) pushParticle(px, height + 0.4f + fall * 12f, pz, 8f, 0.38f, 0.71f, 0.92f, 0.57f)
+                else if (snow) pushParticle(px, height + 0.5f + fall * 12f, pz, 13f, 0.86f, 0.94f, 1f, 0.67f)
+                else pushParticle(px, height + 0.4f + fall * 9f, pz, 12f, 0.73f, 0.66f, 0.56f, 0.56f)
+            }
+        }
 
         for (vfx in st.vfxEvents) {
             val progress = ((nowMs - vfx.createdAtMs).toFloat() / vfx.durationMs.toFloat()).coerceIn(0f, 1f)
@@ -597,6 +718,13 @@ internal class MilMargensGlRenderer(
             val rad = vfx.radius.coerceAtLeast(1.8f)
 
             when (vfx.kind) {
+                "lava" -> for (k in 0 until 28) {
+                    val phase = (progress * 3.2f + k * 0.163f) % 1f
+                    val a = k * 2.39f + time
+                    val d = rad * phase * 0.48f
+                    pushParticle(vfx.x + cos(a) * d, baseH + 1.2f + phase * 7f, vfx.y + sin(a) * d,
+                        12f + phase * 13f, 1f, 0.26f + phase * 0.29f, 0.09f, (1f - phase) * inv)
+                }
                 "meteor" -> {
                     if (progress < 0.42f) {
                         val fallT = progress / 0.42f
@@ -634,6 +762,15 @@ internal class MilMargensGlRenderer(
                         val rz = vfx.y + cos(k * 1.7f) * rad
                         val ry = baseH + ((1f - ((progress * 2.2f + k * 0.17f) % 1f)) * 9f)
                         pushParticle(rx, ry, rz, 11f, 0.45f, 0.82f, 1.0f, inv * 0.9f)
+                    }
+                }
+                "fire" -> {
+                    for (k in 0 until 10) {
+                        val drift = progress * (1.2f + k % 3)
+                        val rise = 0.65f + ((progress * 1.4f + k * 0.13f) % 1f) * 3.1f
+                        pushParticle(vfx.x + drift * st.world.weather.directionX, baseH + rise,
+                            vfx.y + sin(k * 1.8f) * 0.65f, 12f + rise * 3.2f,
+                            0.81f, 0.46f, 0.27f, inv * 0.65f)
                     }
                 }
                 "frost" -> {
@@ -686,6 +823,30 @@ internal class MilMargensGlRenderer(
                     val p = ((time * 3.5f + sq.id) % 1f)
                     pushParticle(sq.x + sin(time * 9f + sq.id) * 0.5f, h + 0.9f + p * 1.1f, sq.y + cos(time * 7f) * 0.5f, 16f * (1f - p), 1.0f, 0.86f, 0.32f, 1f - p)
                 }
+            }
+            for (volcano in world.volcanoSites) {
+                if (!world.inBounds(volcano.x, volcano.y)) continue
+                val vx = volcano.x.toFloat()
+                val vz = volcano.y.toFloat()
+                val vh = terrainManager.sampleSmoothedHeight(vx, vz) + 1.55f
+                val plumes = if (volcano.erupting) 10 else if (volcano.pressure >= 65) 6 else 3
+                for (k in 0 until plumes) {
+                    val p = ((time * (if (volcano.erupting) 0.95f else 0.38f) + k * 0.21f + volcano.x * 0.13f) % 1f)
+                    val drift = p * 1.35f * world.weather.directionX
+                    val px = vx + drift + sin(time * 1.4f + k) * 0.28f
+                    val pz = vz + cos(time * 1.1f + k) * 0.28f
+                    val py = vh + p * (if (volcano.erupting) 5.2f else 2.8f)
+                    if (volcano.erupting && k % 2 == 0) {
+                        pushParticle(px, py, pz, 13f + p * 8f, 1.0f, 0.36f + (1f - p) * 0.35f, 0.08f, (1f - p) * 0.88f)
+                    } else {
+                        pushParticle(px, py, pz, 14f + p * 12f, 0.44f, 0.41f, 0.39f, (1f - p) * 0.52f)
+                    }
+                }
+            }
+            if (st.cameraZoom >= 1.65f && world.mode != GameMode.STORY) {
+                emitResidentMoodParticles(world.residents, time)
+                for (city in world.neighbors) emitResidentMoodParticles(city.residents, time)
+                for (band in world.nomads) emitResidentMoodParticles(band.residents, time)
             }
             val ambCount = if (st.quality == GraphicsQuality.HIGH) 16 else 8
             if (world.season == Season.FLOWERS || world.season == Season.WATERS || world.festivalDaysLeft > 0) {
@@ -759,17 +920,19 @@ internal class MilMargensGlRenderer(
     }
 
     private fun ensureNatureCaches(world: WorldSnapshot) {
-        if (world.worldId == cachedTreeWorldId && world.terrainRevision == cachedTreeRev) return
-        cachedTreeWorldId = world.worldId
-        cachedTreeRev = world.terrainRevision
+        val cached = cachedNature
+        if (cached != null && world.worldId == cached.worldId && world.gridSize == cached.gridSize &&
+            world.elevation === cached.elevation && world.biomeIds === cached.biomeIds &&
+            world.forestDensity === cached.forestDensity && world.faunaKind === cached.faunaKind) return
+        cachedNature = world
         val trees = ArrayList<CachedTree>(950)
         val fauna = ArrayList<CachedFauna>(80)
-        for (y in 1 until WORLD_SIZE - 1) {
-            for (x in 1 until WORLD_SIZE - 1) {
-                val i = y * WORLD_SIZE + x
+        for (y in 1 until world.gridSize - 1) {
+            for (x in 1 until world.gridSize - 1) {
+                val i = y * world.gridSize + x
                 val e = world.elevation[i]
                 val b = world.biomeIds[i]
-                if (e in 2..4) {
+                if (e in 2..4 && EcosystemEngine.treeCover(world, i) >= 9) {
                     val dpX = x - world.plazaX
                     val dpY = y - world.plazaY
                     val clearOfCenter = (dpX * dpX + dpY * dpY) > 20
@@ -810,6 +973,113 @@ internal class MilMargensGlRenderer(
         }
         treeSpots = trees
         faunaSpots = fauna
+    }
+
+    private fun drawResidents(
+        residents: List<Resident>, st: RenderSceneState, cx: Float, cz: Float, cullR2: Float, time: Float
+    ) {
+        val classic = st.world.mode == GameMode.STORY
+        val blend = if (classic || st.world.paused || st.reduceMotion) 1f
+            else (st.world.solarMillis % SolarClock.MILLIS_PER_AGENT_TICK).toFloat() / SolarClock.MILLIS_PER_AGENT_TICK
+        for (index in residents.indices) {
+            val person = residents[index]
+            if (!person.isAlive) continue
+            val x = if (classic) person.worldX else lerp(person.previousX, person.worldX, blend)
+            val z = if (classic) person.worldY else lerp(person.previousY, person.worldY, blend)
+            val dx = x - cx
+            val dz = z - cz
+            val distance = dx * dx + dz * dz
+            if (distance > cullR2) continue
+            val tier = if (distance < 400f && st.cameraZoom >= 1.45f) 0 else 1
+            val h = terrainManager.sampleSmoothedHeight(x, z)
+            val moveX = if (classic) person.targetX - x else person.worldX - person.previousX
+            val moveZ = if (classic) person.targetY - z else person.worldY - person.previousY
+            val moving = moveX * moveX + moveZ * moveZ > 0.01f
+            val yaw = if (moving) atan2(moveX, moveZ) else if (classic) person.id * 1.1f else person.facingYaw
+            val pose = when {
+                st.reduceMotion -> 0f
+                moving -> -0.09f
+                tier != 0 -> 0f
+                else -> when (person.action) {
+                    AgentAction.WORK, AgentAction.BUILD -> 2f
+                    AgentAction.FISH -> 3f
+                    AgentAction.HUNT, AgentAction.PATROL -> 4f
+                    AgentAction.FIGHT -> 5f
+                    AgentAction.SOCIALIZE, AgentAction.COURT, AgentAction.TRADE -> 6f
+                    AgentAction.SLEEP -> 7f
+                    else -> 0f
+                }
+            }
+            val variation = 0.96f + (person.appearanceSeed and 7) * 0.012f
+            val scale = when {
+                person.age < 12 -> 0.47f + person.age * 0.011f
+                person.age >= 65 -> 0.71f
+                else -> 0.78f
+            } * variation
+            pushInstanceHex(MeshKind.VILLAGER, x, h, z, scale, yaw, person.outfitHex, person.id * 0.7f, pose, 0f, 1f)
+            if (tier == 0 && (person.age >= 65 || person.action in toolActions)) {
+                val staffAngle = yaw + 1.57f
+                val toolColor = if (person.action == AgentAction.FISH) 0xFFE8D3A8L else 0xFFCB9C62L
+                pushInstanceHex(MeshKind.STAFF, x + sin(staffAngle) * 0.22f, h, z + cos(staffAngle) * 0.22f,
+                    scale, yaw, toolColor, person.id * 0.7f, if (pose >= 2f) pose else 0f, 0f, 1f)
+            }
+            if (!classic && tier == 0 && !moving && pose < 2f && person.age >= 16 && person.vocation != Vocation.NONE) {
+                pushInstanceHex(MeshKind.CRAFT_HAT, x, h + scale * 1.12f, z,
+                    scale, yaw, person.outfitHex, 0f, 0f, 0f, 1f)
+            }
+            if (st.lens == DataLens.POPULATION && person.activeOrder == "migrate") {
+                val tx = person.targetX
+                val tz = person.targetY
+                for (step in 1..5) {
+                    val portion = step / 6f
+                    val rx = lerp(x, tx, portion)
+                    val rz = lerp(z, tz, portion)
+                    val ry = max(WATER_LEVEL_Y, terrainManager.sampleSmoothedHeight(rx, rz))
+                    pushInstance(MeshKind.RING_CURSOR, rx, ry + 0.08f, rz, 0.45f, 0f,
+                        0.54f, 0.80f, 0.95f, 0f, 0f, 0.35f, 0.58f)
+                }
+            }
+            if (person.id == st.selectedResidentId) {
+                pushInstance(MeshKind.RING_CURSOR, x, h + 0.06f, z, 0.75f, time * 1.4f,
+                    0.10f, 0.88f, 0.76f, 0f, 0f, 0.9f, 0.92f)
+            }
+        }
+    }
+
+    private val toolActions = setOf(AgentAction.BUILD, AgentAction.FISH, AgentAction.WORK, AgentAction.FIGHT, AgentAction.HUNT)
+
+    private fun emitResidentMoodParticles(residents: List<Resident>, time: Float) {
+        val cx = glCamera.targetX
+        val cz = glCamera.targetZ
+        var emitted = 0
+        for (i in residents.indices) {
+            if (emitted >= 18) return
+            val person = residents[i]
+            if (!person.isAlive) continue
+            val dx = person.worldX - cx
+            val dz = person.worldY - cz
+            if (dx * dx + dz * dz > 324f) continue
+            val kind = when {
+                person.action == AgentAction.SLEEP -> 1
+                person.emotion == ResidentEmotion.INSPIRED || person.action == AgentAction.STUDY -> 2
+                person.action == AgentAction.COURT || person.emotion == ResidentEmotion.JOY -> 3
+                person.action == AgentAction.FIGHT || person.action == AgentAction.COMMIT_CRIME -> 4
+                else -> 0
+            }
+            if (kind == 0) continue
+            val p = ((time * 0.72f + person.id * 0.31f) % 1f)
+            val baseH = terrainManager.sampleSmoothedHeight(person.worldX, person.worldY) + 0.82f + p * 0.85f
+            val ox = sin(time * 2.1f + person.id) * 0.16f
+            val oz = cos(time * 1.8f + person.id) * 0.16f
+            val alpha = (1f - p) * 0.78f
+            when (kind) {
+                1 -> pushParticle(person.worldX + ox, baseH, person.worldY + oz, 8.5f, 0.56f, 0.76f, 1.0f, alpha)
+                2 -> pushParticle(person.worldX + ox, baseH, person.worldY + oz, 9.5f, 1.0f, 0.86f, 0.28f, alpha)
+                3 -> pushParticle(person.worldX + ox, baseH, person.worldY + oz, 9.0f, 1.0f, 0.60f, 0.48f, alpha)
+                4 -> pushParticle(person.worldX + ox, baseH, person.worldY + oz, 10.0f, 1.0f, 0.30f, 0.18f, alpha)
+            }
+            emitted++
+        }
     }
 
     private fun pushInstanceHex(

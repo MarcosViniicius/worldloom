@@ -94,31 +94,6 @@ fun PowersSheet(
             }
         }
 
-        if (worldMode == GameMode.JOURNEY) {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = c.poderSuave,
-                border = BorderStroke(1.dp, c.poder.copy(alpha = 0.55f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = tr(lang, "Jornada: poderes divinos preservam a conquista.", "Journey: divine powers are sealed."),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = c.tinta,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(onClick = onSwitchSandboxCopy) {
-                        Text(tr(lang, "Cópia Livre", "Free Copy"), color = c.poder, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        }
-
         AtlasSegmentedBar(
             items = categoryItems,
             selected = category,
@@ -135,14 +110,12 @@ fun PowersSheet(
         ) {
             items(tools, key = { it.name }) { tool ->
                 val active = selectedPower == tool
-                val locked = worldMode == GameMode.JOURNEY && tool.isDivineSandboxOnly
                 val accent = if (tool.isCatastrophe) c.erro else c.poder
 
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = when {
                         active -> if (tool.isCatastrophe) c.seloLacreSuave else c.poderSuave
-                        locked -> c.rebaixo.copy(alpha = 0.7f)
                         else -> c.superficieElevada
                     },
                     border = BorderStroke(
@@ -183,9 +156,7 @@ fun PowersSheet(
                                     modifier = Modifier.size(15.dp)
                                 )
                             }
-                            if (locked) {
-                                Icon(Icons.Rounded.Lock, contentDescription = null, tint = c.tintaMuted, modifier = Modifier.size(14.dp))
-                            } else if (tool.isCatastrophe) {
+                            if (tool.isCatastrophe) {
                                 Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = c.erro, modifier = Modifier.size(14.dp))
                             } else if (active) {
                                 Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = accent, modifier = Modifier.size(14.dp))
@@ -195,7 +166,7 @@ fun PowersSheet(
                             text = tr(lang, tool.namePt, tool.nameEn),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            color = if (locked) c.tintaMuted else c.tinta,
+                            color = c.tinta,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -243,6 +214,7 @@ private fun powerIcon(tool: PowerTool): ImageVector = when (tool) {
     PowerTool.LIGHTNING -> Icons.Rounded.Bolt
     PowerTool.FROST -> Icons.Rounded.AcUnit
     PowerTool.EARTHQUAKE -> Icons.Rounded.Vibration
+    PowerTool.VOLCANIC_ERUPTION -> Icons.Rounded.Terrain
     PowerTool.ORE_METEORITE -> Icons.Rounded.Public
     PowerTool.FOUND_KINGDOM -> Icons.Rounded.Flag
     PowerTool.SPAWN_RESIDENT -> Icons.Rounded.PersonAdd

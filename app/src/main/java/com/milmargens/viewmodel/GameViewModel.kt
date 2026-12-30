@@ -1,11 +1,13 @@
 package com.milmargens.viewmodel
 
 import android.app.Application
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.milmargens.audio.SoundScape
 import com.milmargens.sim.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -29,6 +31,10 @@ enum class DockTab {
     CHRONICLE
 }
 
+enum class InspectionKind { CITY, FAUNA, FAMILY, CARAVAN, BOAT, VOLCANO }
+
+data class MapInspection(val kind: InspectionKind, val id: Int)
+
 data class BannerToast(
     val id: Long,
     val pt: String,
@@ -50,11 +56,14 @@ data class MilMargensUiState(
     val selectedBuildType: StructureType? = null,
     val selectedResidentId: Int? = null,
     val followingResidentId: Int? = null,
+    val followingVessel: MapInspection? = null,
+    val inspection: MapInspection? = null,
     val orderingResidentId: Int? = null,
     val editingResidentId: Int? = null,
-    val cameraCenterX: Float = WORLD_SIZE / 2f,
-    val cameraCenterY: Float = WORLD_SIZE / 2f,
+    val cameraCenterX: Float = world.gridSize / 2f,
+    val cameraCenterY: Float = world.gridSize / 2f,
     val cameraZoom: Float = 1.25f,
+    val homeZoom: Float = 0.62f,
     val cameraYawDeg: Float = 45f,
     val vfxEvents: List<VfxEvent> = emptyList(),
     val boats: List<BoatEntity> = emptyList(),
@@ -78,11 +87,14 @@ data class MilMargensUiState(
 
 class GameViewModel(application: Application) : AndroidViewModel(application) {
     private val storage = WorldStorage(application)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val saveDispatcher = Dispatchers.IO.limitedParallelism(1)
     val soundScape = SoundScape(application)
 
     private val _uiState = MutableStateFlow(MilMargensUiState())
     val uiState: StateFlow<MilMargensUiState> = _uiState.asStateFlow()
     private var toastAutoDismissJob: kotlinx.coroutines.Job? = null
+    private var worldGeneration: kotlinx.coroutines.Job? = null
 
     init {
         val prefs = storage.loadPrefs()
@@ -95,7 +107,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val codex = storage.loadCodex()
         val branches = storage.loadBranches()
         val initialWorld = saved.firstOrNull()?.let { storage.loadWorld(it.worldId) }
-            ?: WorldFactory.createDefaultSandbox()
+            ?: _uiState.value.world
 
         _uiState.value = MilMargensUiState(
             screen = AppScreen.HOME_HUB,
@@ -111,12 +123,15 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         )
 
         startVisualAnimationLoop()
-        startSimulationLoop()
     }
 
     private fun startVisualAnimationLoop() {
         viewModelScope.launch {
             var animFrame = 0
+            var checkpointsSinceSave = 0
+            var lastRealtime = SystemClock.elapsedRealtime()
+            var pendingSolarMillis = 0L
+            var activeWorldId: String? = null
             var cachedRoadWorldId = ""
             var cachedRoadStructCount = -1
             var cachedRoadSet: HashSet<Int> = HashSet()
@@ -125,9 +140,39 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 // ~7 Hz UI state update drastically reduces Jetpack Compose recompositions while keeping movement smooth!
                 delay(140L)
                 animFrame++
-                val state = _uiState.value
-                if (state.screen != AppScreen.GAME_WORLD) continue
+                val elapsed = SystemClock.elapsedRealtime() - lastRealtime
+                lastRealtime += elapsed
+                val initial = _uiState.value
+                if (initial.screen != AppScreen.GAME_WORLD || initial.world.worldId != activeWorldId || initial.world.paused) {
+                    pendingSolarMillis = 0
+                    activeWorldId = if (initial.screen == AppScreen.GAME_WORLD) initial.world.worldId else null
+                } else {
+                    pendingSolarMillis += elapsed * initial.world.speedMultiplier.coerceIn(1, 16)
+                }
+                if (initial.screen != AppScreen.GAME_WORLD) continue
+
                 val now = System.currentTimeMillis()
+                if (pendingSolarMillis > 0) {
+                    val boundary = SolarClock.nextMilestone(initial.world)
+                    if (initial.world.solarMillis + pendingSolarMillis < boundary) {
+                        val clock = initial.world.solarMillis + pendingSolarMillis.toInt()
+                        pendingSolarMillis = 0
+                        _uiState.update { it.copy(world = it.world.copy(solarMillis = clock)) }
+                    } else {
+                        val result = withContext(Dispatchers.Default) {
+                            SolarClock.advance(initial.world, pendingSolarMillis, now)
+                        }
+                        val current = _uiState.value
+                        if (current.world !== initial.world || current.screen != AppScreen.GAME_WORLD) continue
+                        pendingSolarMillis = 0
+                        applySimulationResult(result, now)
+                        if ((result.snapshot.turnPhase != initial.world.turnPhase || result.snapshot.day != initial.world.day) &&
+                            ++checkpointsSinceSave % 4 == 0) {
+                            viewModelScope.launch(saveDispatcher) { storage.saveWorld(result.snapshot) }
+                        }
+                    }
+                }
+                val state = _uiState.value
                 val activeVfx = state.vfxEvents.filter { now - it.createdAtMs < it.durationMs }
 
                 if (state.world.paused) {
@@ -137,7 +182,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     continue
                 }
 
-                val speed = state.world.speedMultiplier.coerceIn(1, 4)
+                val speed = state.world.speedMultiplier.coerceIn(1, 16)
                 val baseStep = 0.11f * speed
 
                 if (state.world.worldId != cachedRoadWorldId || state.world.structures.size != cachedRoadStructCount) {
@@ -146,12 +191,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     cachedRoadSet = state.world.structures
                         .asSequence()
                         .filter { it.type == StructureType.ROAD || it.type == StructureType.BRIDGE || it.type == StructureType.MONUMENT_BRIDGE }
-                        .map { it.y * WORLD_SIZE + it.x }
+                        .map { it.y * state.world.gridSize + it.x }
                         .toHashSet()
                 }
 
                 var anyMoved = false
-                val walkedResidents = state.world.residents.map { r ->
+                val walkedResidents = if (state.world.mode != GameMode.STORY) state.world.residents else state.world.residents.map { r ->
                     if (!r.isAlive) r else {
                         val dx = r.targetX - r.worldX
                         val dy = r.targetY - r.worldY
@@ -160,18 +205,18 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                             if (r.activityCode != "sleep" && (animFrame + r.id * 7) % 24 == 0) {
                                 anyMoved = true
                                 val angle = ((animFrame * 0.65f + r.id * 1.9f) % 6.283f)
-                                val nx = (r.targetX + kotlin.math.cos(angle) * 0.95f).coerceIn(2f, WORLD_SIZE - 3f)
-                                val ny = (r.targetY + kotlin.math.sin(angle) * 0.95f).coerceIn(2f, WORLD_SIZE - 3f)
-                                if (state.world.elevation[ny.toInt() * WORLD_SIZE + nx.toInt()] >= 2) {
+                                val nx = (r.targetX + kotlin.math.cos(angle) * 0.95f).coerceIn(2f, state.world.gridSize - 3f)
+                                val ny = (r.targetY + kotlin.math.sin(angle) * 0.95f).coerceIn(2f, state.world.gridSize - 3f)
+                                if (state.world.elevation[ny.toInt() * state.world.gridSize + nx.toInt()] >= 2) {
                                     r.copy(targetX = nx, targetY = ny)
                                 } else r
                             } else r
                         } else {
                             anyMoved = true
                             val dist = kotlin.math.sqrt(distSq)
-                            val gx = r.worldX.toInt().coerceIn(0, WORLD_SIZE - 1)
-                            val gy = r.worldY.toInt().coerceIn(0, WORLD_SIZE - 1)
-                            val onRoad = cachedRoadSet.contains(gy * WORLD_SIZE + gx)
+                            val gx = r.worldX.toInt().coerceIn(0, state.world.gridSize - 1)
+                            val gy = r.worldY.toInt().coerceIn(0, state.world.gridSize - 1)
+                            val onRoad = cachedRoadSet.contains(gy * state.world.gridSize + gx)
                             val step = baseStep * (if (onRoad) 1.50f else 1.0f)
                             if (dist <= step) {
                                 r.copy(worldX = r.targetX, worldY = r.targetY)
@@ -187,9 +232,18 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
                 val nextBoats = stepBoats(state.world, state.boats, 0.65f * speed)
                 val baseWorld = if (anyMoved) state.world.copy(residents = walkedResidents) else state.world
-                val steppedWorld = SocietyAndRivalsEngine.stepSquadsAndConvoysRealtime(baseWorld, 0.14f, speed)
+                val steppedWorld = if (baseWorld.mode == GameMode.STORY) {
+                    SocietyAndRivalsEngine.stepSquadsAndConvoysRealtime(baseWorld, 0.14f, speed)
+                } else baseWorld
                 val followTarget = state.followingResidentId?.let { id ->
-                    steppedWorld.residents.find { it.id == id && it.isAlive }
+                    steppedWorld.residentWithId(id)?.takeIf { it.isAlive }
+                }
+                val followPoint = state.followingVessel?.let { vessel ->
+                    when (vessel.kind) {
+                        InspectionKind.CARAVAN -> steppedWorld.caravans.find { it.id == vessel.id }?.mapPosition(steppedWorld.gridSize)
+                        InspectionKind.BOAT -> nextBoats.find { it.id == vessel.id }?.let { it.x to it.y }
+                        else -> null
+                    }
                 }
 
                 // Update adaptive audio environment every ~0.56s
@@ -197,12 +251,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     val dusk = when (state.prefs.lightMode) {
                         LightMode.MORNING_SUN -> 0f
                         LightMode.LANTERN_DUSK -> 0.85f
-                        LightMode.AUTO_CYCLE -> when (steppedWorld.turnPhase) {
-                            TurnPhase.DAWN -> 0.22f
-                            TurnPhase.WORK -> 0.0f
-                            TurnPhase.DISTRIBUTION -> 0.28f
-                            TurnPhase.CLOSING -> 0.78f
-                        }
+                        LightMode.AUTO_CYCLE -> SolarClock.darkness(steppedWorld.timeOfDay)
                     }
                     soundScape.updateEnvironment(
                         zoom = state.cameraZoom,
@@ -210,7 +259,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                         season = steppedWorld.season,
                         isWar = steppedWorld.neighbors.any { it.hasDispute },
                         isFestival = steppedWorld.festivalDaysLeft > 0,
-                        hasRain = activeVfx.any { it.kind == "rain" || it.kind == "flood" }
+                        hasRain = steppedWorld.weather.kind in wetWeather || activeVfx.any { it.kind == "rain" || it.kind == "flood" }
                     )
                 }
 
@@ -219,49 +268,23 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                         world = steppedWorld,
                         boats = nextBoats,
                         vfxEvents = activeVfx,
-                        cameraCenterX = followTarget?.worldX ?: st.cameraCenterX,
-                        cameraCenterY = followTarget?.worldY ?: st.cameraCenterY
+                        cameraCenterX = followCoordinate(st.cameraCenterX, followTarget?.worldX ?: followPoint?.first, st.prefs.reduceMotion),
+                        cameraCenterY = followCoordinate(st.cameraCenterY, followTarget?.worldY ?: followPoint?.second, st.prefs.reduceMotion),
+                        followingVessel = st.followingVessel.takeIf { followPoint != null }
                     )
                 }
             }
         }
     }
 
-    private fun startSimulationLoop() {
-        viewModelScope.launch {
-            var tickCounter = 0
-            while (isActive) {
-                val state = _uiState.value
-                // Calm, living-society cadence (~21s per full Day at 1x, ~10.4s at 2x, ~4.4s at 4x)
-                val phaseDelay = when (state.world.speedMultiplier) {
-                    4 -> 1100L
-                    2 -> 2600L
-                    else -> 5200L
-                }
-                delay(phaseDelay)
-
-                val latest = _uiState.value
-                val now = System.currentTimeMillis()
-                if (latest.screen == AppScreen.GAME_WORLD && !latest.world.paused) {
-                    val result = withContext(Dispatchers.Default) {
-                        WorldSimulation.advanceTurn(latest.world, now)
-                    }
-                    applySimulationResult(result, now)
-                    tickCounter++
-                    if (tickCounter % 8 == 0) {
-                        val toSave = _uiState.value.world
-                        withContext(Dispatchers.IO) { storage.saveWorld(toSave) }
-                    }
-                }
-            }
-        }
-    }
+    private fun followCoordinate(current: Float, target: Float?, reduceMotion: Boolean): Float =
+        if (target == null) current else if (reduceMotion) target else current + (target - current) * 0.36f
 
     private fun applySimulationResult(result: SimulationStepResult, now: Long) {
         val prevCodex = _uiState.value.unlockedCodex
         val mergedCodex = if (result.unlockedCodexIds.isNotEmpty()) {
             val next = prevCodex + result.unlockedCodexIds
-            if (next.size > prevCodex.size) storage.saveCodex(next)
+            if (next.size > prevCodex.size) viewModelScope.launch(saveDispatcher) { storage.saveCodex(next) }
             next
         } else prevCodex
 
@@ -272,16 +295,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         } else null
 
         _uiState.update { st ->
-            val followTarget = st.followingResidentId?.let { id -> result.snapshot.residents.find { it.id == id && it.isAlive } }
             val nextVfx = (st.vfxEvents.filter { now - it.createdAtMs < it.durationMs } + result.vfx).takeLast(14)
 
             st.copy(
                 world = result.snapshot,
                 unlockedCodex = mergedCodex,
                 vfxEvents = nextVfx,
-                toast = newToast ?: st.toast,
-                cameraCenterX = followTarget?.worldX ?: st.cameraCenterX,
-                cameraCenterY = followTarget?.worldY ?: st.cameraCenterY
+                toast = newToast ?: st.toast
             )
         }
         if (newToast != null) scheduleToastDismiss(newToast.id)
@@ -324,7 +344,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         soundScape.playCue("click")
         val w = _uiState.value.world
         wasPausedBeforeMenu = w.paused
-        viewModelScope.launch(Dispatchers.IO) { storage.saveWorld(w) }
+        viewModelScope.launch(saveDispatcher) { storage.saveWorld(w) }
         _uiState.update {
             it.copy(
                 showPauseMenu = true,
@@ -363,9 +383,15 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setHomeZoom(zoom: Float) {
+        _uiState.update {
+            it.copy(homeZoom = zoom.coerceIn(0.30f, 1.85f))
+        }
+    }
+
     fun returnToHub() {
         val w = _uiState.value.world
-        storage.saveWorld(w)
+        viewModelScope.launch(saveDispatcher) { storage.saveWorld(w) }
         _uiState.update {
             it.copy(
                 screen = AppScreen.HOME_HUB,
@@ -376,6 +402,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 selectedBuildType = null,
                 selectedResidentId = null,
                 followingResidentId = null,
+                followingVessel = null,
+                inspection = null,
                 showPauseMenu = false,
                 immersiveHudHidden = false
             )
@@ -387,8 +415,14 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val state = _uiState.value
         if (state.screen == AppScreen.GAME_WORLD) {
             val pausedWorld = state.world.copy(paused = true)
-            storage.saveWorld(pausedWorld)
-            _uiState.update { it.copy(world = pausedWorld, savedWorlds = storage.listSavedWorlds()) }
+            _uiState.update { it.copy(world = pausedWorld) }
+            viewModelScope.launch {
+                val worlds = withContext(saveDispatcher) {
+                    storage.saveWorld(pausedWorld)
+                    storage.listSavedWorlds()
+                }
+                _uiState.update { it.copy(savedWorlds = worlds) }
+            }
         }
     }
 
@@ -409,31 +443,35 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         startType: WorldStartType,
         family: CustomFamilyDraft?
     ) {
-        val world = WorldFactory.createNewWorld(worldName, cityName, mode, params, startType, family)
-        storage.saveWorld(world)
-        soundScape.playCue("era")
-        _uiState.update {
-            it.copy(
-                screen = AppScreen.GAME_WORLD,
-                world = world,
-                savedWorlds = storage.listSavedWorlds(),
-                boats = spawnInitialBoats(world),
-                cameraCenterX = world.plazaX.toFloat(),
-                cameraCenterY = world.plazaY.toFloat(),
-                cameraZoom = 1.25f,
-                activeDockTab = DockTab.MAP,
-                selectedPower = null,
-                selectedBuildType = null,
-                selectedResidentId = null,
-                followingResidentId = null,
-                showGeneratorSheet = false,
-                toast = null
+        if (worldGeneration?.isActive == true) return
+        worldGeneration = viewModelScope.launch {
+            val world = withContext(Dispatchers.Default) {
+                WorldFactory.createNewWorld(worldName, cityName, mode, params, startType, family)
+            }
+            if (!_uiState.value.showGeneratorSheet) return@launch
+            val worlds = withContext(saveDispatcher) {
+                storage.saveWorld(world)
+                storage.listSavedWorlds()
+            }
+            soundScape.playCue("era")
+            _uiState.update {
+                it.copy(
+                    screen = AppScreen.GAME_WORLD,
+                    world = world,
+                    savedWorlds = worlds,
+                    boats = spawnInitialBoats(world),
+                    cameraCenterX = if (world.isSpontaneous) world.gridSize / 2f else world.plazaX.toFloat(),
+                    cameraCenterY = if (world.isSpontaneous) world.gridSize / 2f else world.plazaY.toFloat(),
+                    cameraZoom = if (world.isSpontaneous) CameraScale.ATLAS.zoom else CameraScale.CITY.zoom,
+                    activeDockTab = DockTab.MAP, selectedPower = null, selectedBuildType = null, selectedResidentId = null,
+                    followingResidentId = null, followingVessel = null, inspection = null, showGeneratorSheet = false, toast = null
+                )
+            }
+            showBriefToast(
+                "${world.cityName} · ${world.geoFormat.titlePt}",
+                "${world.cityName} · ${world.geoFormat.titleEn}"
             )
         }
-        showBriefToast(
-            "${world.cityName} · ${world.geoFormat.titlePt}",
-            "${world.cityName} · ${world.geoFormat.titleEn}"
-        )
     }
 
     fun startStory(storyId: String) {
@@ -470,6 +508,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 cameraCenterX = loaded.plazaX.toFloat(),
                 cameraCenterY = loaded.plazaY.toFloat(),
                 cameraZoom = 1.25f,
+                inspection = null,
+                followingVessel = null,
                 showSavedWorldsSheet = false
             )
         }
@@ -538,18 +578,31 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setSpeed(mult: Int) {
         soundScape.playCue("click")
-        _uiState.update { it.copy(world = it.world.copy(speedMultiplier = mult.coerceIn(1, 4), paused = false)) }
+        _uiState.update { it.copy(world = it.world.copy(speedMultiplier = if (mult in SolarClock.speeds) mult else 1, paused = false)) }
     }
 
+    private var dayJumpRequested = false
+    private val wetWeather = setOf(WeatherKind.RAIN, WeatherKind.STORM)
+
     fun stepOneDay() {
-        val now = System.currentTimeMillis()
-        var w = _uiState.value.world.copy(paused = true)
-        var lastRes = SimulationStepResult(w)
-        repeat(4) {
-            lastRes = WorldSimulation.advanceTurn(w, now)
-            w = lastRes.snapshot
+        if (dayJumpRequested) return
+        dayJumpRequested = true
+        _uiState.update { it.copy(world = it.world.copy(paused = true)) }
+        viewModelScope.launch {
+            val before = _uiState.value.world
+            try {
+                val now = System.currentTimeMillis()
+                val result = withContext(Dispatchers.Default) {
+                    SolarClock.advance(before, SolarClock.MILLIS_PER_DAY.toLong(), now, manual = true)
+                }
+                if (_uiState.value.world === before && _uiState.value.screen == AppScreen.GAME_WORLD) {
+                    applySimulationResult(result, now)
+                    withContext(saveDispatcher) { storage.saveWorld(result.snapshot) }
+                }
+            } finally {
+                dayJumpRequested = false
+            }
         }
-        applySimulationResult(lastRes.copy(snapshot = w.copy(paused = true)), now)
     }
 
     // F01 Flood Decision
@@ -562,12 +615,38 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     // Dock, Camera, Tools & Lenses
     fun selectDockTab(tab: DockTab) {
         soundScape.playCue("click")
+        val cur = _uiState.value
+        var targetWorld = cur.world
+        var governedCityToast: Pair<String, String>? = null
+        if (targetWorld.isObserving && (tab == DockTab.BUILD || tab == DockTab.GOVERNMENT)) {
+            val candidates = buildList {
+                if (targetWorld.residents.isNotEmpty() || targetWorld.structures.any { it.ownerCityId == 0 }) {
+                    add(Triple(0, targetWorld.plazaX, targetWorld.plazaY))
+                }
+                for (city in targetWorld.neighbors) {
+                    add(Triple(city.id, city.x, city.y))
+                }
+            }
+            val nearest = candidates.minByOrNull { (_, x, y) ->
+                val dx = x - cur.cameraCenterX
+                val dy = y - cur.cameraCenterY
+                dx * dx + dy * dy
+            }
+            if (nearest != null) {
+                targetWorld = CivilizationEngine.takeControl(targetWorld, nearest.first)
+                governedCityToast = "Governando ${targetWorld.cityName}" to "Governing ${targetWorld.cityName}"
+            }
+        }
         _uiState.update {
             it.copy(
+                world = targetWorld,
                 activeDockTab = if (it.activeDockTab == tab && tab != DockTab.MAP) DockTab.MAP else tab,
                 selectedPower = if (tab != DockTab.POWERS) null else it.selectedPower,
                 selectedBuildType = if (tab != DockTab.BUILD) null else it.selectedBuildType
             )
+        }
+        if (governedCityToast != null) {
+            showBriefToast(governedCityToast.first, governedCityToast.second)
         }
     }
 
@@ -578,14 +657,6 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectPower(tool: PowerTool?) {
         soundScape.playCue("click")
-        val w = _uiState.value.world
-        if (tool != null && w.mode == GameMode.JOURNEY && tool.isDivineSandboxOnly) {
-            showBriefToast(
-                "Poder divino exige Modo Livre (clique em Cópia Livre)",
-                "Divine power needs Free Sandbox (tap Free Copy)"
-            )
-            return
-        }
         if (tool != null && tool.isCatastrophe && _uiState.value.selectedPower != tool) {
             _uiState.update { it.copy(pendingCatastrophePower = tool) }
             return
@@ -688,17 +759,29 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun setCamera(cx: Float, cy: Float, zoom: Float) {
         _uiState.update {
             it.copy(
-                cameraCenterX = cx.coerceIn(0f, WORLD_SIZE.toFloat()),
-                cameraCenterY = cy.coerceIn(0f, WORLD_SIZE.toFloat()),
-                cameraZoom = zoom.coerceIn(0.45f, 4.2f),
-                followingResidentId = null
+                cameraCenterX = cx.coerceIn(0f, it.world.gridSize.toFloat()),
+                cameraCenterY = cy.coerceIn(0f, it.world.gridSize.toFloat()),
+                cameraZoom = zoom.coerceIn(0.28f, 4.5f),
+                followingResidentId = null,
+                followingVessel = null
             )
+        }
+    }
+
+    fun stepCameraZoom(factor: Float) {
+        soundScape.playCue("click")
+        _uiState.update {
+            it.copy(cameraZoom = (it.cameraZoom * factor).coerceIn(0.28f, 4.5f))
         }
     }
 
     fun setCameraScale(scale: CameraScale) {
         soundScape.playCue("click")
-        _uiState.update { it.copy(cameraZoom = scale.zoom) }
+        _uiState.update {
+            if (scale != CameraScale.ATLAS) it.copy(cameraZoom = scale.zoom)
+            else it.copy(cameraZoom = scale.zoom, cameraCenterX = it.world.gridSize / 2f,
+                cameraCenterY = it.world.gridSize / 2f, followingResidentId = null, followingVessel = null)
+        }
     }
 
     fun focusCell(x: Int, y: Int, zoom: Float = 2.1f) {
@@ -706,8 +789,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val now = System.currentTimeMillis()
         _uiState.update {
             it.copy(
-                cameraCenterX = x.toFloat().coerceIn(0f, WORLD_SIZE.toFloat()),
-                cameraCenterY = y.toFloat().coerceIn(0f, WORLD_SIZE.toFloat()),
+                cameraCenterX = x.toFloat().coerceIn(0f, it.world.gridSize.toFloat()),
+                cameraCenterY = y.toFloat().coerceIn(0f, it.world.gridSize.toFloat()),
                 cameraZoom = zoom,
                 activeDockTab = DockTab.MAP,
                 vfxEvents = (it.vfxEvents + VfxEvent(it.world.nextEntityId + 500, "inspire", x.toFloat(), y.toFloat(), 3.2f, now, 1600L)).takeLast(14)
@@ -726,13 +809,6 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (st.selectedPower != null && st.paintModeActive) {
             val power = st.selectedPower
-            if (st.world.mode == GameMode.JOURNEY && power.isDivineSandboxOnly) {
-                showBriefToast(
-                    "Jornada: use Modo Livre para poderes divinos",
-                    "Journey: use Sandbox for divine powers"
-                )
-                return
-            }
             val res = WorldSimulation.applyPower(st.world, power, gx, gy, st.powerBrushRadius, now)
             applySimulationResult(res, now)
             return
@@ -744,13 +820,17 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 st.selectedBuildType == StructureType.BRIDGE ||
                 st.selectedBuildType == StructureType.GARDEN
             if (!isDrag || dragPaintable) {
-                val res = WorldSimulation.placeStructure(st.world, st.selectedBuildType, gx, gy, now)
+                val baseWorld = if (st.world.isObserving && st.world.residents.isEmpty()) {
+                    st.world.copy(isObserving = false, plazaX = gx, plazaY = gy)
+                } else st.world
+                val res = WorldSimulation.placeStructure(baseWorld, st.selectedBuildType, gx, gy, now)
                 applySimulationResult(res, now)
             }
             return
         }
 
         if (!isDrag) {
+            if (st.world.mode != GameMode.STORY && inspectLivingMap(st, gx, gy)) return
             // Inspect nearest living resident within 2.5 cells
             val nearest = st.world.livingResidents()
                 .minByOrNull { r -> (r.worldX - gx) * (r.worldX - gx) + (r.worldY - gy) * (r.worldY - gy) }
@@ -786,12 +866,102 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun inspectLivingMap(state: MilMargensUiState, x: Int, y: Int): Boolean {
+        val world = state.world
+        fun distance(px: Float, py: Float): Float = (px - x) * (px - x) + (py - y) * (py - y)
+        if ((world.residents.isNotEmpty() || world.structures.any { it.ownerCityId == 0 && it.type == StructureType.PLAZA }) &&
+            x == world.plazaX && y == world.plazaY) {
+            openInspection(InspectionKind.CITY, 0)
+            return true
+        }
+        val city = world.neighbors.minByOrNull { distance(it.x.toFloat(), it.y.toFloat()) }
+        if (city != null && distance(city.x.toFloat(), city.y.toFloat()) <= 1f) {
+            openInspection(InspectionKind.CITY, city.id)
+            return true
+        }
+        val person = sequenceOf(world.residents.asSequence(),
+            world.neighbors.asSequence().flatMap { it.residents.asSequence() },
+            world.nomads.asSequence().flatMap { it.residents.asSequence() }).flatten()
+            .filter { it.isAlive }.minByOrNull { distance(it.worldX, it.worldY) }
+        if (person != null && distance(person.worldX, person.worldY) <= 2.25f) {
+            selectResident(person.id)
+            return true
+        }
+        val herd = world.faunaGroups.minByOrNull { distance(it.x, it.y) }
+        if (herd != null && distance(herd.x, herd.y) <= 4f) {
+            openInspection(InspectionKind.FAUNA, herd.id)
+            return true
+        }
+        val caravan = world.caravans.mapNotNull { shipment -> shipment.mapPosition(world.gridSize)?.let { shipment to it } }
+            .minByOrNull { (_, p) -> distance(p.first, p.second) }
+        if (caravan != null && distance(caravan.second.first, caravan.second.second) <= 4f) {
+            openInspection(InspectionKind.CARAVAN, caravan.first.id)
+            return true
+        }
+        val boat = state.boats.minByOrNull { distance(it.x, it.y) }
+        if (boat != null && distance(boat.x, boat.y) <= 4f) {
+            openInspection(InspectionKind.BOAT, boat.id)
+            return true
+        }
+        val volcanoIdx = world.volcanoSites.indices.minByOrNull { idx ->
+            val v = world.volcanoSites[idx]
+            distance(v.x.toFloat(), v.y.toFloat())
+        }
+        if (volcanoIdx != null) {
+            val v = world.volcanoSites[volcanoIdx]
+            if (distance(v.x.toFloat(), v.y.toFloat()) <= 6.25f) {
+                openInspection(InspectionKind.VOLCANO, volcanoIdx)
+                return true
+            }
+        }
+        if (city != null && distance(city.x.toFloat(), city.y.toFloat()) <= 16f) {
+            openInspection(InspectionKind.CITY, city.id)
+            return true
+        }
+        return false
+    }
+
+    fun openInspection(kind: InspectionKind, id: Int) {
+        soundScape.playCue("click")
+        _uiState.update { it.copy(inspection = MapInspection(kind, id), selectedResidentId = null, activeDockTab = DockTab.MAP) }
+    }
+
+    fun dismissInspection() {
+        _uiState.update { it.copy(inspection = null) }
+    }
+
+    fun manageCity(id: Int) {
+        val world = CivilizationEngine.takeControl(_uiState.value.world, id)
+        _uiState.update { it.copy(world = world, inspection = null, activeDockTab = DockTab.MAP,
+            selectedResidentId = null, followingResidentId = null, followingVessel = null, selectedBuildType = null,
+            cameraCenterX = world.plazaX.toFloat(), cameraCenterY = world.plazaY.toFloat()) }
+        viewModelScope.launch(saveDispatcher) { storage.saveWorld(world) }
+    }
+
+    fun observeCities() {
+        _uiState.update { it.copy(world = it.world.copy(isObserving = true), inspection = null, activeDockTab = DockTab.MAP,
+            selectedBuildType = null) }
+    }
+
+    fun followVessel(inspection: MapInspection) {
+        _uiState.update {
+            val stopping = it.followingVessel == inspection
+            it.copy(
+                followingVessel = if (stopping) null else inspection,
+                followingResidentId = null,
+                inspection = null,
+                cameraZoom = if (stopping) it.cameraZoom else CameraScale.STREET.zoom
+            )
+        }
+    }
+
     fun selectResident(residentId: Int?) {
         soundScape.playCue("click")
-        val target = residentId?.let { id -> _uiState.value.world.residents.find { it.id == id } }
+        val target = residentId?.let(_uiState.value.world::residentWithId)
         _uiState.update {
             it.copy(
                 selectedResidentId = residentId,
+                inspection = null,
                 activeDockTab = if (residentId != null) DockTab.MAP else it.activeDockTab,
                 cameraCenterX = target?.worldX ?: it.cameraCenterX,
                 cameraCenterY = target?.worldY ?: it.cameraCenterY
@@ -801,10 +971,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun followResident(residentId: Int) {
         soundScape.playCue("click")
-        val target = _uiState.value.world.residents.find { it.id == residentId } ?: return
+        val target = _uiState.value.world.residentWithId(residentId) ?: return
         _uiState.update {
             it.copy(
                 followingResidentId = if (it.followingResidentId == residentId) null else residentId,
+                followingVessel = null,
+                selectedResidentId = if (it.world.mode == GameMode.STORY) it.selectedResidentId else null,
                 cameraCenterX = target.worldX,
                 cameraCenterY = target.worldY,
                 cameraZoom = CameraScale.PERSON.zoom
@@ -1038,8 +1210,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     private fun spawnInitialBoats(w: WorldSnapshot): List<BoatEntity> {
         val boats = mutableListOf<BoatEntity>()
         var id = 1
-        for (y in 8 until WORLD_SIZE - 8 step 9) {
-            for (x in 8 until WORLD_SIZE - 8 step 13) {
+        for (y in 8 until w.gridSize - 8 step 9) {
+            for (x in 8 until w.gridSize - 8 step 13) {
                 if (w.elevation[w.idx(x, y)] <= 1 && boats.size < 10) {
                     boats += BoatEntity(
                         id = id++,

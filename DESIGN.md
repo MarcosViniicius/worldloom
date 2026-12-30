@@ -83,3 +83,18 @@ O multiplicador `textScale` (`0.9f` a `1.35f`) é propagado via `LocalTextScale`
    - Sobrepõe véu translúcido sobre o planeta 3D pausado com resumo da cidade, *Retomar*, *Salvar Ramificação*, *Partidas*, *Configurações* e *Voltar ao Globo*.
 5. **Placas Diegéticas no 3D (`DioramaGlView.kt`)**:
    - Rótulos de cidades e reinos vizinhos desenhados sobre o canvas projetado do OpenGL com pino de latão, nível de detalhe por zoom (LOD) e arcos diplomáticos com cores Okabe-Ito.
+## Controles e inspetores do Atlas 3.0
+
+O Atlas mantém pergaminho ou obsidiana, bordas finas de latão, a ação cartográfica em `MilTheme.colors.acao` e a combinação Cinzel, Plus Jakarta Sans e JetBrains Mono. Os instrumentos compactos mantêm o mundo 3D visível e respeitam as áreas reservadas do Android.
+
+| Tela | Estrutura dominante | Por quê |
+|---|---|---|
+| Carta Náutica | Mapa de prévia seguido de parâmetros | O mapa mostra o efeito do formato e da escala antes da criação. |
+| HUD solar | Leitura tabular com menu de tempo | A hora e a temperatura ficam visíveis durante a observação. A pausa e os multiplicadores ficam no mesmo controle de 48 dp. |
+| Inspetor Vivo | Prontuário em quatro abas | A mesma moldura dá acesso a vitais, mente, vínculos e patrimônio sem encobrir o jogo com dados concorrentes. |
+| Ficha de Civilização | Registro cívico com estoques e histórico de preços | Cultura e governo explicam de quem é a cidade. Estoques físicos, segurança e preços mostram como ela se sustenta. |
+| Ficha Ecológica & Vulcânica | Registro de observação natural e geológica | Espécie, tamanho e rota explicam o comportamento da fauna; pressão magmática e cinzas indicam o risco vulcânico. |
+
+As novas lentes combinam cor com hachuras nas frentes de clima. Para verificar mudanças de layout, use o runtime nativo Android em retrato e paisagem com PT/EN, temas claro e escuro, texto ampliado e movimento reduzido. A navegação primária recebe `testTag` e alvos de pelo menos 48 dp nos controles novos.
+
+A lente econômica usa a intensidade do dourado para o patrimônio dos bairros, hachuras para a falta de insumos ou rações e pulsos para cargas em trânsito. A lente de população marca nascimentos recentes com anéis e deslocamentos migratórios com pontos. A lente climática distingue a umidade habitual do solo das frentes de precipitação e de seca. A lente ecológica agrega erosão, poluição e perigos ativos.

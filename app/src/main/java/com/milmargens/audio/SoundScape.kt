@@ -165,6 +165,11 @@ class SoundScape(context: Context) {
                 spawnVoice(kind = 2, freq = 0f, dur = 0.50f, decay = 4.0f, gain = 0.26f, lp = 0.065f)
                 spawnVoice(kind = 1, freq = 110f, freqEnd = 52f, dur = 0.42f, decay = 5.5f, gain = 0.20f)
             }
+            "eruption" -> {
+                hapticTick(55L, 185)
+                spawnVoice(kind = 2, freq = 0f, dur = 1.4f, decay = 2.8f, gain = 0.28f, lp = 0.035f)
+                spawnVoice(kind = 1, freq = 63f, freqEnd = 31f, dur = 1.2f, decay = 3.3f, gain = 0.19f)
+            }
             "clash" -> {
                 hapticTick(26L, 140)
                 spawnVoice(kind = 2, freq = 0f, dur = 0.14f, decay = 18f, gain = 0.20f, lp = 0.45f)
